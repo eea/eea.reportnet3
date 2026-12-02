@@ -140,6 +140,10 @@ public class Dataflow {
   @Column(name = "PREPARATION_ENABLED")
   private Boolean preparationEnabled = Boolean.FALSE;
 
+  /** Whether typed Dremio views are used for this dataflow by default. */
+  @Column(name = "USE_VIEWS")
+  private Boolean useViews;
+
   /**
    * Equals.
    *

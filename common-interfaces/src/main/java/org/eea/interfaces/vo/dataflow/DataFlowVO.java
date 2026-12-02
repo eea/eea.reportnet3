@@ -98,6 +98,9 @@ public class DataFlowVO extends GenericDataflowVO implements Serializable {
 
   private Boolean preparationEnabled;
 
+  /** Whether typed Dremio views are used for this dataflow by default. */
+  private Boolean useViews;
+
 
   /**
    * Equals.
