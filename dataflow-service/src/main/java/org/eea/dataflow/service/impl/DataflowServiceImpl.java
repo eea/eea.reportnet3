@@ -624,6 +624,9 @@ public class DataflowServiceImpl implements DataflowService {
         if (null != dataflowVO.getPreparationEnabled()) {
           dataflowSave.get().setPreparationEnabled(dataflowVO.getPreparationEnabled());
         }
+        if (null != dataflowVO.getUseViews()) {
+          dataflowSave.get().setUseViews(dataflowVO.getUseViews());
+        }
         dataflowRepository.save(dataflowSave.get());
         LOG.info("The dataflow {} has been updated.", dataflowSave.get().getName());
       }

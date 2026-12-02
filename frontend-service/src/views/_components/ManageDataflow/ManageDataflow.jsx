@@ -49,6 +49,7 @@ export const ManageDataflow = ({
   onLoadReportingDataflow,
   onUpdateAddUserText,
   onUpdateSoftDelete,
+  renderSncData,
   resetDeliveryDate,
   resetObligations,
   setCheckedObligation,
@@ -71,6 +72,7 @@ export const ManageDataflow = ({
     description: isEditing ? state.description : '',
     isDeleting: false,
     isOfficialReporting: isEditing ? state.officialReporting : false,
+    useViews: isEditing ? state.useViews : false,
     isPreparationEnabled: isEditing ? state.preparationEnabled : false,
     isSubmitting: false,
     name: isEditing ? state.name : '',
@@ -215,6 +217,7 @@ export const ManageDataflow = ({
         reportingDataflowState.pinDataflow,
         reportingDataflowState.bigDataStorage,
         reportingDataflowState.isOfficialReporting,
+        reportingDataflowState.useViews,
         reportingDataflowState.isPreparationEnabled
       );
     resetObligations();
@@ -271,6 +274,40 @@ export const ManageDataflow = ({
         <TooltipButton
           message={resourcesContext.messages['officialReportingMessage']}
           uniqueIdentifier="officialReporting"></TooltipButton>
+      </div>
+    );
+  };
+
+  const renderUseViews = () => {
+    return (
+      <div className={styles.checkboxWrapper}>
+        <Checkbox
+          ariaLabel={resourcesContext.messages['useViews']}
+          checked={reportingDataflowState.useViews}
+          id="useViewsCheckbox"
+          inputId="useViewsCheckbox"
+          onChange={() =>
+            reportingDataflowDispatch({
+              type: 'TOGGLE_USE_VIEWS',
+              payload: !reportingDataflowState.useViews
+            })
+          }
+          role="checkbox"
+        />
+        <label>
+          <span
+            onClick={() =>
+              reportingDataflowDispatch({
+                type: 'TOGGLE_USE_VIEWS',
+                payload: !reportingDataflowState.useViews
+              })
+            }>
+            {resourcesContext.messages['useViews']}
+          </span>
+        </label>
+        <TooltipButton
+          message={resourcesContext.messages['useViewsMessage']}
+          uniqueIdentifier="useViews"></TooltipButton>
       </div>
     );
   };
@@ -420,6 +457,7 @@ export const ManageDataflow = ({
         <div className={styles.dialogFooter}>
           <div className="p-toolbar-group-left">{renderBigDataStorage()}</div>
           {!isEditing && <div className="p-toolbar-group-left">{renderOfficialReporting()}</div>}
+          {!isEditing && reportingDataflowState.bigDataStorage && <div className="p-toolbar-group-left">{renderUseViews()}</div>}
           {!isEditing && (reportingDataflowState.bigDataStorage || isCitizenScienceDataflow) && (
             <div className="p-toolbar-group-left">{renderPreparationEnabled()}</div>
           )}
@@ -485,8 +523,10 @@ export const ManageDataflow = ({
                 : state.isReportingDataflowDialogVisible
             }
             renderOfficialReporting={renderOfficialReporting}
+            renderUseViews={renderUseViews}
             renderPreparationEnabled={renderPreparationEnabled}
             sncData={sncData}
+            bigData={reportingDataflowState.bigDataStorage}
           />
           {manualAcceptance && state.status === 'DRAFT' && (
             <>

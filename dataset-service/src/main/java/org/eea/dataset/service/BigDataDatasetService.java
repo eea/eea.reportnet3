@@ -266,6 +266,17 @@ public interface BigDataDatasetService {
 
     void createPrefilledTables(Long designDatasetId, String designDatasetSchemaId, Long datasetIdForCreation, Long providerId, String tableSchemaId) throws Exception;
 
+    /**
+     * Creates typed views (if use_views is enabled) for a newly created dataset's tables that
+     * are not marked as prefilled, since those already get their view built by
+     * {@link #createPrefilledTables}.
+     *
+     * @param designDatasetId the design dataset id the new dataset's schema/tables are resolved from
+     * @param datasetIdForCreation the id of the newly created dataset
+     * @param providerId the provider id
+     */
+    void createViewsForNewDataset(Long designDatasetId, Long datasetIdForCreation, Long providerId) throws Exception;
+
     List<FieldVO> getFieldValuesReferencedDL(Long datasetIdOrigin, String datasetSchemaId,
                                      String fieldSchemaId, String conditionalValue, String searchValue, Integer resultsNumber) throws EEAException;
 
@@ -385,4 +396,71 @@ public interface BigDataDatasetService {
      boolean isTableEmpty(S3PathResolver s3PathResolver);
 
      void createEmptyTablesForSpecificTableSchema(Long datasetId, String tableSchemaId) throws EEAException;
+
+    /**
+     * Creates a typed Dremio view for a given dataset table by reading its schema definition
+     * from Mongo metadata and generating a CTAS query that casts dynamic Mongo fields into
+     * Citus-compatible SQL types.
+     *
+     * <p>The method will:
+     * <ul>
+     *     <li>Load dataset schema from MongoDB</li>
+     *     <li>Resolve field types dynamically from FieldSchema</li>
+     *     <li>Generate a Dremio CTAS query with TRY_CAST for safe conversions</li>
+     *     <li>Create a "views" folder in Dremio if it does not exist</li>
+     *     <li>Execute the CTAS query to generate a Parquet-backed typed view</li>
+     * </ul>
+     *
+     * <p>Any field that cannot be safely cast will be converted to NULL using TRY_CAST semantics.
+     *
+     * @param dataflowId the dataflow identifier used in the dataset path
+     * @param providerId the provider identifier used in the dataset path
+     * @param datasetId the dataset identifier in metadata storage
+     * @param tableSchemaId the schema identifier of the table to be transformed
+     * @param tableName the physical table name used in Dremio/S3 paths
+     * @param preparationCode the preparation dataset's code, or blank/null to build the view for
+     *                        the main dataset. When set, the view is built from and written to the
+     *                        preparation dataset's own {@code preparation/<code>/current} and
+     *                        {@code preparation/<code>/views} paths instead of the main ones.
+     *
+     * @throws Exception if schema resolution fails, Dremio promotion fails,
+     *                   or CTAS execution fails
+     */
+    void createTypedView(
+            Long dataflowId,
+            Long providerId,
+            Long datasetId,
+            String tableSchemaId,
+            String tableName,
+            String preparationCode
+    ) throws Exception;
+
+    /**
+     * Attempts to create a typed Dremio view for a given dataset table with up to 3 retries.
+     * On failure of all attempts, updates the job info with an error.
+     *
+     * @param dataflowId the dataflow identifier used in the dataset path
+     * @param providerId the provider identifier used in the dataset path
+     * @param datasetId the dataset identifier in metadata storage
+     * @param tableSchemaId the schema identifier of the table to be transformed
+     * @param tableName the physical table name used in Dremio/S3 paths
+     * @param preparationCode the preparation dataset's code, or blank/null to build the view for
+     *                        the main dataset. When set, the view is built from and written to the
+     *                        preparation dataset's own {@code preparation/<code>/current} and
+     *                        {@code preparation/<code>/views} paths instead of the main ones.
+     */
+    void createTypedViewWithRetry(Long dataflowId, Long providerId, Long datasetId, String tableSchemaId, String tableName, String preparationCode) throws Exception;
+
+    /** Whether typed views are enabled for this dataset - dataset-level override wins, else dataflow-level. */
+    boolean isUseViewsEnabled(Long dataflowId, Long datasetId);
+
+    /** Drops the typed view (table + S3 folder) for a table, if it exists. No-op otherwise. */
+    void deleteTypedViewIfExists(Long dataflowId, Long providerId, Long datasetId, String tableName, String preparationCode);
+
+    /**
+     * Same as createTypedViewWithRetry above, but with datasetSchemaId given explicitly - use when
+     * the dataset was just created in the same transaction, so a fresh read of its metabase row
+     * might not see it yet.
+     */
+    void createTypedViewWithRetry(Long dataflowId, Long providerId, Long datasetId, String tableSchemaId, String tableName, String datasetSchemaId, String preparationCode) throws Exception;
 }

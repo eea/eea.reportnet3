@@ -23,6 +23,11 @@
   }
 }
 
+.disabledLabel {
+  cursor: not-allowed !important;
+  opacity: 0.5;
+}
+
 .cancelButton {
   margin-top: 0.5rem !important;
   margin-right: 0px !important;
