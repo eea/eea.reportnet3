@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -89,6 +90,7 @@ public class DataflowDocumentControllerImpl implements DataFlowDocumentControlle
    */
   @Override
   @HystrixCommand
+  @PreAuthorize("isAuthenticated()")
   @PutMapping(value = "/update")
   @ApiOperation(value = "Update a Document", hidden = true)
   @ApiResponse(code = 400, message = EEAErrorMessage.DOCUMENT_NOT_FOUND)
@@ -128,6 +130,7 @@ public class DataflowDocumentControllerImpl implements DataFlowDocumentControlle
    */
   @Override
   @HystrixCommand
+  @PreAuthorize("isAuthenticated()")
   @PostMapping
   @ApiOperation(value = "Insert a Document", hidden = true)
   @ApiResponse(code = 400, message = EEAErrorMessage.DOCUMENT_NOT_FOUND)
@@ -165,6 +168,7 @@ public class DataflowDocumentControllerImpl implements DataFlowDocumentControlle
    */
   @Override
   @HystrixCommand
+  @PreAuthorize("isAuthenticated()")
   @DeleteMapping(value = "/{documentId}")
   @ApiOperation(value = "Delete a Document based on its Id", hidden = true)
   @ApiResponse(code = 400, message = EEAErrorMessage.DOCUMENT_NOT_FOUND)

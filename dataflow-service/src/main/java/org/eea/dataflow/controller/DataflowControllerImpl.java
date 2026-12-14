@@ -1295,6 +1295,7 @@ public class DataflowControllerImpl implements DataFlowController {
    * @param dataflowId the dataflow id
    */
   @Override
+  @PreAuthorize("isAuthenticated()")
   @PostMapping("/exportSchemaInformation/{dataflowId}")
   @ApiOperation(value = "Export a file with all Schema Information", hidden = true)
   public void exportSchemaInformation(
@@ -1326,6 +1327,7 @@ public class DataflowControllerImpl implements DataFlowController {
    * @param response the response
    */
   @Override
+  @PreAuthorize("isAuthenticated()")
   @GetMapping("/downloadSchemaInformation/{dataflowId}")
   @ApiOperation(value = "Download a file with all Schema Information from a dataflow",
           hidden = true)

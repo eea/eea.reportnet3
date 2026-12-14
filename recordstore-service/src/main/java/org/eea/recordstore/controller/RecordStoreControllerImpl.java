@@ -337,6 +337,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    */
   @Override
   @HystrixCommand
+  @PreAuthorize("isAuthenticated()")
   @PostMapping(value = "/dataset/{datasetId}/snapshot/delete")
   @ApiOperation(value = "Delete snapshot data for a given Dataset", hidden = true)
   @ApiResponse(code = 500, message = "Could not delete the snapshot data")
@@ -367,6 +368,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    */
   @Override
   @HystrixCommand
+  @PreAuthorize("isAuthenticated()")
   @DeleteMapping(value = "/dataset/{datasetSchemaName}")
   @ApiOperation(value = "Delete dataset data for a given dataset schema name", hidden = true)
   public void deleteDataset(@ApiParam(value = "Dataset schema name",
@@ -548,6 +550,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    * @throws IOException
    */
   @HystrixCommand
+  @PreAuthorize("isAuthenticated()")
   @PostMapping(value = "/restoreSpecificFileSnapshotData")
   @ApiOperation(value = "Restore specific snapshot data", hidden = true)
   @ApiResponse(code = 500, message = "Could not restore the specific snapshot data")
@@ -587,6 +590,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    * @return
    */
   @HystrixCommand
+  @PreAuthorize("isAuthenticated()")
   @GetMapping(value = "/recoverCheck")
   @ApiOperation(value = "Check if data of file has been imported to dataset", hidden = true)
   public boolean recoverCheck(
@@ -636,6 +640,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    * @return
    */
   @HystrixCommand
+  @PreAuthorize("isAuthenticated()")
   @GetMapping(value = "/findReleaseTaskByTaskId/{taskId}")
   @ApiOperation(value = "Find the release task by task id", hidden = true)
   public TaskVO findReleaseTaskByTaskId(
@@ -726,6 +731,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    * @param forSplitting
    */
   @HystrixCommand
+  @PreAuthorize("isAuthenticated()")
   @PostMapping(value = "/restoreSpecificFileSnapshotDataNoProcess")
   @ApiOperation(value = "Restore specific snapshot data", hidden = true)
   @ApiResponse(code = 500, message = "Could not restore the specific snapshot data")
