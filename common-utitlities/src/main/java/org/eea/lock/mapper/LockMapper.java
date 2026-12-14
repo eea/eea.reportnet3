@@ -1,11 +1,10 @@
 package org.eea.lock.mapper;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
-import java.util.Map;
+import java.util.HashMap;
 import org.eea.interfaces.vo.lock.LockVO;
 import org.eea.lock.persistence.domain.Lock;
 import org.eea.mapper.IMapper;
@@ -26,6 +25,17 @@ public abstract class LockMapper implements IMapper<Lock, LockVO> {
    * The Constant LOG_ERROR.
    */
   Logger LOG_ERROR = LoggerFactory.getLogger("error_logger");
+
+  /**
+   * Stores the lock criteria as plain JSON. It is an own instance, so no class names are ever read
+   * from the stored data (no default typing), and whole numbers come back as Long, as the ids are.
+   */
+  private static final ObjectMapper JSON =
+      new ObjectMapper().enable(DeserializationFeature.USE_LONG_FOR_INTS);
+
+  /** The type of the lock criteria. */
+  private static final TypeReference<HashMap<String, Object>> CRITERIA_TYPE =
+      new TypeReference<HashMap<String, Object>>() {};
 
 
   /**
@@ -58,13 +68,11 @@ public abstract class LockMapper implements IMapper<Lock, LockVO> {
    */
   @AfterMapping
   public void byteToHashMap(Lock lock, @MappingTarget LockVO lockVO) {
-
-    ByteArrayInputStream byteIn = new ByteArrayInputStream(lock.getLockCriteria());
-    ObjectInputStream in;
     try {
-      in = new ObjectInputStream(byteIn);
-      lockVO.setLockCriteria((Map<String, Object>) in.readObject());
-    } catch (ClassNotFoundException | IOException e) {
+      lockVO.setLockCriteria(JSON.readValue(lock.getLockCriteria(), CRITERIA_TYPE));
+    } catch (IOException e) {
+      // criteria that are not JSON (e.g. of a lock stored before this format) are left empty
+      lockVO.setLockCriteria(new HashMap<>());
       LOG_ERROR.error("Error in afterMapping byteToHashMap from LockMapper. Message {}:",
           e.getMessage());
     }
@@ -79,10 +87,7 @@ public abstract class LockMapper implements IMapper<Lock, LockVO> {
   @AfterMapping
   public void hashMapToByte(LockVO lockVO, @MappingTarget Lock lock) {
     try {
-      ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
-      ObjectOutputStream out = new ObjectOutputStream(byteOut);
-      out.writeObject(lockVO.getLockCriteria());
-      lock.setLockCriteria(byteOut.toByteArray());
+      lock.setLockCriteria(JSON.writeValueAsBytes(lockVO.getLockCriteria()));
     } catch (IOException e) {
       LOG_ERROR.error("Error in afterMapping hashMapToByte from LockMapper. Message {}:",
           e.getMessage());

@@ -111,6 +111,8 @@ public class DataLakeDataRetrieverUtils {
      * @param dataQuery
      */
     public static void buildFieldValueFilterQuery(String fieldSchemaId, String fieldValue, Map<String, FieldSchemaVO> fieldIdMap, StringBuilder dataQuery) {
+        // The value is written inside SQL quotes, so double its quotes to keep it a plain text value
+        String escapedValue = fieldValue.replace("'", "''");
         dataQuery.append(" where (");
         FieldSchemaVO filterField = null;
         if(!StringUtils.isBlank(fieldSchemaId)) {
@@ -118,11 +120,11 @@ public class DataLakeDataRetrieverUtils {
         }
         if(filterField != null && filterField.getName() != null){
             //filter only for specific field
-            dataQuery.append(UtilityClass.addQuotesToFieldNames(filterField.getName())).append(" = '").append(fieldValue).append("'");
+            dataQuery.append(UtilityClass.addQuotesToFieldNames(filterField.getName())).append(" = '").append(escapedValue).append("'");
         }
         else{
             List<String> headers = fieldIdMap.values().stream().filter(d -> !spatialDataHandling.getGeoJsonEnums().contains(d.getType())).map(FieldSchemaVO::getName).collect(Collectors.toList());
-            dataQuery.append(UtilityClass.addQuotesToFieldNames(headers.get(0))).append(" like '%").append(fieldValue).append("%'");
+            dataQuery.append(UtilityClass.addQuotesToFieldNames(headers.get(0))).append(" like '%").append(escapedValue).append("%'");
             headers.remove(headers.get(0));
             headers.stream()
                     .map(UtilityClass::addQuotesToFieldNames)
@@ -130,7 +132,7 @@ public class DataLakeDataRetrieverUtils {
                             dataQuery.append(" OR ")
                                     .append(quotedHeader)
                                     .append(" like '%")
-                                    .append(fieldValue)
+                                    .append(escapedValue)
                                     .append("%'")
                     );
         }

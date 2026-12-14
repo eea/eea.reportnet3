@@ -21,6 +21,7 @@ import org.eea.interfaces.vo.dataflow.DataFlowVO;
 import org.eea.interfaces.vo.dataflow.DataProviderVO;
 import org.eea.interfaces.vo.dataset.DataSetMetabaseVO;
 import org.eea.interfaces.vo.dataset.enums.DatasetTypeEnum;
+import org.eea.interfaces.vo.dataset.enums.DataType;
 import org.eea.interfaces.vo.dataset.schemas.FieldSchemaVO;
 import org.eea.interfaces.vo.dataset.schemas.RecordSchemaVO;
 import org.eea.interfaces.vo.dataset.schemas.TableSchemaIdNameVO;
@@ -39,9 +40,17 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.eea.datalake.service.S3Service;
+import org.eea.datalake.service.model.S3PathResolver;
+import org.eea.exception.EEAException;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.File;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static org.junit.Assert.*;
@@ -555,5 +564,227 @@ public class BigDataDatasetServiceImplTest {
         assertFalse(bigDataDatasetService.isValidAttachmentEntry("attachments/tableName/dir/file.pdf", false)); //attachments folder with folder inside table folder
         assertFalse(bigDataDatasetService.isValidAttachmentEntry("attachments", true)); //empty attachments folder
         assertFalse(bigDataDatasetService.isValidAttachmentEntry("wrongName/tableName/file.pdf", true)); //parent folder is not named attachments
+    }
+
+    @Test
+    public void getGeometryAsGeoJsonValidFieldAndRecordTest() throws EEAException {
+        String sql = geometrySql("geom", "abc");
+        assertTrue(sql, sql.contains("ST_AsGeoJSON(\"geom\")"));
+        assertTrue(sql, sql.endsWith("= 'abc'"));
+    }
+
+    @Test
+    public void getGeometryAsGeoJsonReturnsGeoJsonBytesTest() throws EEAException {
+        S3Service s3Service = stubGeometryValidPath();
+        Mockito.when(dremioJdbcTemplate.queryForObject(Mockito.anyString(), eq(String.class)))
+            .thenReturn("{}");
+        assertArrayEquals("{}".getBytes(),
+            bigDataDatasetService.getGeometryAsGeoJson(geoDataset(), geoTable(), "geom", "abc"));
+        Mockito.verify(s3Service).getS3PathResolverByDatasetType(any(), eq("GeoSites"), eq(false),
+            Mockito.isNull());
+    }
+
+    @Test
+    public void getGeometryAsGeoJsonRecordIdWithQuoteIsEscapedTest() throws EEAException {
+        String sql = geometrySql("geom", "nothing' OR site_code = 'S3");
+        assertTrue(sql, sql.endsWith("= 'nothing'' OR site_code = ''S3'"));
+    }
+
+    @Test
+    public void getGeometryAsGeoJsonRecordIdUnionIsEscapedTest() throws EEAException {
+        String sql = geometrySql("geom", "x' UNION SELECT 1 --");
+        assertTrue(sql, sql.endsWith("= 'x'' UNION SELECT 1 --'"));
+    }
+
+    @Test
+    public void getGeometryAsGeoJsonUnknownFieldReturnsBadRequestTest() throws EEAException {
+        assertGeometryFieldRejected(geoTable(), "notAField");
+    }
+
+    @Test
+    public void getGeometryAsGeoJsonInjectedFieldReturnsBadRequestTest() throws EEAException {
+        assertGeometryFieldRejected(geoTable(), "geom), (SELECT 1");
+    }
+
+    @Test
+    public void getGeometryAsGeoJsonNullFieldReturnsBadRequestTest() throws EEAException {
+        assertGeometryFieldRejected(geoTable(), null);
+    }
+
+    @Test
+    public void getGeometryAsGeoJsonTableWithoutRecordSchemaReturnsBadRequestTest()
+        throws EEAException {
+        TableSchemaVO table = geoTable();
+        table.setRecordSchema(null);
+        assertGeometryFieldRejected(table, "geom");
+    }
+
+    @Test(expected = EEAException.class)
+    public void getGeometryAsGeoJsonNoRowStillNotFoundTest() throws EEAException {
+        stubGeometryValidPath();
+        Mockito.when(dremioJdbcTemplate.queryForObject(Mockito.anyString(), eq(String.class)))
+            .thenThrow(new EmptyResultDataAccessException(1));
+        bigDataDatasetService.getGeometryAsGeoJson(geoDataset(), geoTable(), "geom", "abc");
+    }
+
+    /** Runs getGeometryAsGeoJson on the valid path and returns the SQL sent to Dremio. */
+    private String geometrySql(String fieldName, String recordId) throws EEAException {
+        stubGeometryValidPath();
+        Mockito.when(dremioJdbcTemplate.queryForObject(Mockito.anyString(), eq(String.class)))
+            .thenReturn("{}");
+        bigDataDatasetService.getGeometryAsGeoJson(geoDataset(), geoTable(), fieldName, recordId);
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioJdbcTemplate).queryForObject(sqlCaptor.capture(), eq(String.class));
+        return sqlCaptor.getValue();
+    }
+
+    /** Checks that the field is refused with a 400 before any S3 or Dremio call. */
+    private void assertGeometryFieldRejected(TableSchemaVO table, String fieldName)
+        throws EEAException {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        try {
+            bigDataDatasetService.getGeometryAsGeoJson(geoDataset(), table, fieldName, "abc");
+            fail("Expected a 400 for the field name: " + fieldName);
+        } catch (ResponseStatusException e) {
+            assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+            assertEquals(EEAErrorMessage.FIELD_NOT_FOUND, e.getReason());
+        }
+        Mockito.verifyNoInteractions(s3Service, dremioJdbcTemplate);
+    }
+
+    /**
+     * The S3 service is read from the S3 helper in the constructor, so it is set on the field.
+     * The private S3 helper is set too: the constructor takes two S3Helper mocks, which Mockito can
+     * only match by type, so either one may end up in that field.
+     */
+    private S3Service stubGeometryValidPath() {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3HelperPrivate", s3HelperPrivate);
+        S3PathResolver resolver = new S3PathResolver(2L, 1L, 13L, "GeoSites");
+        Mockito.when(s3Service.getS3PathResolverByDatasetType(any(), Mockito.anyString(),
+            Mockito.anyBoolean(), Mockito.isNull())).thenReturn(resolver);
+        Mockito.when(s3HelperPrivate.checkTableNameDCFolderExist(resolver)).thenReturn(true);
+        Mockito.when(dremioHelperService.checkFolderPromoted(eq(resolver), Mockito.any()))
+            .thenReturn(true);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(eq(resolver), Mockito.anyString()))
+            .thenReturn("\"rn3-dataset\".\"geosites\"");
+        return s3Service;
+    }
+
+    @Test
+    public void getLinkValuesSearchValueQuoteIsEscapedTest() {
+        String sql = linkValuesSql("", "x' OR '1'='1", null);
+        String escaped = "'x'' OR ''1''=''1'";
+        assertEquals(sql, 3, sql.split(Pattern.quote(escaped), -1).length - 1);
+        assertFalse(sql, sql.contains("'x' OR"));
+    }
+
+    @Test
+    public void getLinkValuesConditionalValueQuoteIsEscapedTest() {
+        String sql = linkValuesSql("a'b;c", "", "cond");
+        assertTrue(sql, sql.contains("\"cond\" IN ('a''b', 'c')"));
+    }
+
+    @Test
+    public void getLinkValuesPlainSearchUnchangedTest() {
+        String sql = linkValuesSql("", "abc", null);
+        assertTrue(sql, sql.contains("LIKE LOWER(CONCAT('%', 'abc', '%'))"));
+    }
+
+    /**
+     * Runs the private query builder of the link values (finding #4) and returns the SQL sent to
+     * Dremio. Called directly to avoid mocking the whole MongoDB schema lookup of its caller.
+     */
+    private String linkValuesSql(String conditionalValue, String searchValue,
+        String conditionalFieldName) {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        DataSetMetabaseVO dataset = new DataSetMetabaseVO();
+        dataset.setId(30L);
+        dataset.setDataflowId(4L);
+        dataset.setDataProviderId(1L);
+        dataset.setDatasetTypeEnum(DatasetTypeEnum.REPORTING);
+        Mockito.when(datasetMetabaseService.findDatasetMetabase(30L)).thenReturn(dataset);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(any(), Mockito.anyString()))
+            .thenReturn("\"rn3-dataset\".\"limits\"");
+        ReflectionTestUtils.invokeMethod(bigDataDatasetService,
+            "getLinkValuesWithLabelsFromReferencedDataset", 30L, "tableId", "Limits", "code",
+            "label", conditionalValue, DataType.TEXT, searchValue, conditionalFieldName);
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioJdbcTemplate).queryForList(sqlCaptor.capture());
+        return sqlCaptor.getValue();
+    }
+
+    private static DataSetMetabaseVO geoDataset() {
+        DataSetMetabaseVO dataset = new DataSetMetabaseVO();
+        dataset.setId(13L);
+        return dataset;
+    }
+
+    private static TableSchemaVO geoTable() {
+        FieldSchemaVO code = new FieldSchemaVO();
+        code.setName("site_code");
+        FieldSchemaVO geom = new FieldSchemaVO();
+        geom.setName("geom");
+        RecordSchemaVO record = new RecordSchemaVO();
+        record.setFieldSchema(new ArrayList<>(Arrays.asList(code, geom)));
+        TableSchemaVO table = new TableSchemaVO();
+        table.setNameTableSchema("GeoSites");
+        table.setIdTableSchema("tableId");
+        table.setRecordSchema(record);
+        return table;
+    }
+
+    /**
+     * CWE-89 #20: a quote in the value checked for duplicates is doubled, so it stays inside the
+     * text value.
+     */
+    @Test
+    public void duplicateFieldValueExistsValueQuoteIsEscapedTest() {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3HelperPrivate", s3HelperPrivate);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(any(), Mockito.anyString()))
+            .thenReturn("\"rn3-dataset\".\"t\"");
+        Mockito.when(s3HelperPrivate.checkFolderExist(any(), Mockito.anyString())).thenReturn(true);
+        Mockito.when(dremioHelperService.checkFolderPromoted(any(), Mockito.any())).thenReturn(true);
+        Mockito.when(dremioJdbcTemplate.queryForObject(Mockito.anyString(), eq(String.class)))
+            .thenReturn("rec1");
+        org.eea.interfaces.vo.dataset.FieldVO fieldVO = new org.eea.interfaces.vo.dataset.FieldVO();
+        fieldVO.setName("code");
+        fieldVO.setValue("x' OR '1'='1");
+
+        assertTrue(bigDataDatasetService.duplicateFieldValueExists(13L, 2L, 1L, "t", fieldVO));
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioJdbcTemplate).queryForObject(sql.capture(), eq(String.class));
+        assertTrue(sql.getValue(), sql.getValue().endsWith("WHERE \"code\" = 'x'' OR ''1''=''1' LIMIT 1"));
+    }
+
+    /**
+     * CWE-89 #20: an ordinary value without quotes gives the same duplicate query as before.
+     */
+    @Test
+    public void duplicateFieldValueExistsPlainValueUnchangedTest() {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3HelperPrivate", s3HelperPrivate);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(any(), Mockito.anyString()))
+            .thenReturn("\"rn3-dataset\".\"t\"");
+        Mockito.when(s3HelperPrivate.checkFolderExist(any(), Mockito.anyString())).thenReturn(true);
+        Mockito.when(dremioHelperService.checkFolderPromoted(any(), Mockito.any())).thenReturn(true);
+        Mockito.when(dremioJdbcTemplate.queryForObject(Mockito.anyString(), eq(String.class)))
+            .thenReturn("rec1");
+        org.eea.interfaces.vo.dataset.FieldVO fieldVO = new org.eea.interfaces.vo.dataset.FieldVO();
+        fieldVO.setName("code");
+        fieldVO.setValue("AT001");
+
+        assertTrue(bigDataDatasetService.duplicateFieldValueExists(13L, 2L, 1L, "t", fieldVO));
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioJdbcTemplate).queryForObject(sql.capture(), eq(String.class));
+        assertTrue(sql.getValue(), sql.getValue().endsWith("WHERE \"code\" = 'AT001' LIMIT 1"));
     }
 }

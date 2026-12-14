@@ -189,8 +189,62 @@ public class JdbcRecordStoreServiceImplTest {
 
   @Test
   public void createEmptyDataSet() throws RecordStoreAccessException {
-    jdbcRecordStoreService.createEmptyDataSet("", "");
+    jdbcRecordStoreService.createEmptyDataSet("dataset_1", "");
     Mockito.verify(jdbcTemplate, Mockito.times(94)).execute(Mockito.anyString());
+  }
+
+  @Test
+  public void createEmptyDataSetInjectedNameThrowsTest() {
+    assertCreateEmptyDataSetRejected("dataset_12; DROP SCHEMA public CASCADE");
+  }
+
+  @Test
+  public void createEmptyDataSetNotDatasetPrefixThrowsTest() {
+    assertCreateEmptyDataSetRejected("public");
+    assertCreateEmptyDataSetRejected("DATASET_12");
+  }
+
+  @Test
+  public void createEmptyDataSetEmptyNameThrowsTest() {
+    assertCreateEmptyDataSetRejected("");
+  }
+
+  @Test
+  public void createEmptyDataSetNullNameThrowsTest() {
+    assertCreateEmptyDataSetRejected(null);
+  }
+
+  @Test
+  public void createEmptyDataSetPrefixWithoutNumberThrowsTest() {
+    assertCreateEmptyDataSetRejected("dataset_");
+  }
+
+  @Test
+  public void createEmptyDataSetTrailingTextThrowsTest() {
+    assertCreateEmptyDataSetRejected("dataset_12 ");
+    assertCreateEmptyDataSetRejected("dataset_12abc");
+  }
+
+  @Test
+  public void createEmptyDataSetGrantsUseValidNameTest() throws RecordStoreAccessException {
+    jdbcRecordStoreService.createEmptyDataSet("dataset_7", "");
+    Mockito.verify(jdbcTemplate, Mockito.times(3))
+        .execute(Mockito.contains("schema dataset_7 to"));
+  }
+
+  /**
+   * Calls createEmptyDataSet with an invalid name and checks that it is refused before any SQL
+   * runs.
+   */
+  private void assertCreateEmptyDataSetRejected(String datasetName) {
+    try {
+      jdbcRecordStoreService.createEmptyDataSet(datasetName, "5cf0e9b3b793310e9ceca190");
+      Assert.fail("Expected RecordStoreAccessException for dataset name: " + datasetName);
+    } catch (RecordStoreAccessException e) {
+      Mockito.verify(jdbcTemplate, Mockito.never()).execute(Mockito.anyString());
+      Mockito.verify(jdbcTemplate, Mockito.never()).update(Mockito.anyString(),
+          Mockito.<Object>any());
+    }
   }
 
   @Test(expected = UnsupportedOperationException.class)
@@ -738,6 +792,22 @@ public class JdbcRecordStoreServiceImplTest {
     file = new File("./nullclone_1_to_1_table_TableValue.snap");
     file.delete();
 
+  }
+
+  /**
+   * CWE-89 #22: the field ids are bound as parameters, so a quote in them cannot change the SQL.
+   */
+  @Test
+  public void recoverCheckForStuckFileBindsFieldIdsTest() {
+    String injected = "x') OR 1=1 --";
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(), any())).thenReturn(2);
+
+    Assert.assertTrue(jdbcRecordStoreService.recoverCheckForStuckFile(1L, injected, "y"));
+
+    ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+    verify(jdbcTemplate).queryForObject(sql.capture(), eq(Integer.class), eq(injected), eq("y"));
+    Assert.assertEquals("SELECT count(ID) FROM dataset_1.field_value fv where fv.ID in(?,?)",
+        sql.getValue());
   }
 
 }

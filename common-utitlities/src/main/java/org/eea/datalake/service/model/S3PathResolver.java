@@ -5,6 +5,8 @@ import lombok.Setter;
 import lombok.ToString;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.regex.Pattern;
+
 /**
  * Model used for resolving S3 storage paths for datasets, providers,
  * tables, validation outputs, and other data lake resources.
@@ -64,9 +66,13 @@ public class S3PathResolver {
     /** Name of the preparation dataset, if applicable */
     private String preparationCode;
 
+    /** The allowed characters of the preparation code. */
+    private static final Pattern PREPARATION_CODE_PATTERN = Pattern.compile("^[A-Za-z0-9_ -]+$");
+
     public S3PathResolver(long dataflowId, long dataProviderId, long datasetId,
                           String tableName, String filename, String preparationCode, String path) {
         this(dataflowId, dataProviderId, datasetId, tableName, filename, path);
+        validatePreparationCode(preparationCode);
         this.preparationCode = preparationCode;
         if (StringUtils.isNotBlank(preparationCode)) this.path = getResolvedPath();
     }
@@ -150,5 +156,36 @@ public class S3PathResolver {
      */
     public String getResolvedPath() {
         return PreparationPathRegistry.resolve(path, preparationCode);
+    }
+
+    /**
+     * Sets the preparation code after validating it.
+     *
+     * @param preparationCode the preparation code
+     */
+    public void setPreparationCode(String preparationCode) {
+        validatePreparationCode(preparationCode);
+        this.preparationCode = preparationCode;
+    }
+
+    /**
+     * Checks if the preparation code is blank or contains only allowed characters.
+     *
+     * @param preparationCode the preparation code
+     * @return true, if valid
+     */
+    public static boolean isValidPreparationCode(String preparationCode) {
+        return StringUtils.isBlank(preparationCode) || PREPARATION_CODE_PATTERN.matcher(preparationCode).matches();
+    }
+
+    /**
+     * Validates the preparation code, since it is used inside S3 paths and Dremio queries.
+     *
+     * @param preparationCode the preparation code
+     */
+    private static void validatePreparationCode(String preparationCode) {
+        if (!isValidPreparationCode(preparationCode)) {
+            throw new IllegalArgumentException("Invalid preparation code");
+        }
     }
 }

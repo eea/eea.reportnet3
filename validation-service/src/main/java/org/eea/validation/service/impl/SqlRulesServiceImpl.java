@@ -97,6 +97,11 @@ public class SqlRulesServiceImpl implements SqlRulesService {
   /** The Constant KEYWORDS: {@value}. */
   private static final String KEYWORDS = "DELETE,INSERT,DROP,UPDATE,TRUNCATE";
 
+  /** The allowed start of a query: SELECT or WITH, after spaces, parentheses and comments. */
+  private static final Pattern ALLOWED_QUERY_START = Pattern.compile(
+      "^(?:[\\s(]++|--[^\\n]*+(?:\\n|$)|//[^\\n]*+(?:\\n|$)|/\\*.*?\\*/)*+(SELECT|WITH)\\b",
+      Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
   /** The dataset repository. */
   @Autowired
   private DatasetRepository datasetRepository;
@@ -802,6 +807,11 @@ public class SqlRulesServiceImpl implements SqlRulesService {
 
     // usage of semicolon is prohibited for queries in custom SQL as from #300397
     if (query.contains(";")) {
+      return false;
+    }
+
+    // only queries starting with SELECT or WITH are allowed
+    if (!ALLOWED_QUERY_START.matcher(query).find()) {
       return false;
     }
 

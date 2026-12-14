@@ -472,8 +472,9 @@ public class ParquetConverterServiceImpl implements ParquetConverterService {
     TableSchemaVO tableSchemaVO = getTableSchemaVO(csvFileName, dataSetSchema, importFileInDremioInfo);
     String createTableQuery;
     if (spatialDataHandling.geoJsonHeadersAreNotEmpty(tableSchemaVO)) {
-      String initQuery = "CREATE TABLE " + parquetInnerFolderPath + " AS SELECT %s FROM " + dremioPathForCsvFile;
-      createTableQuery = String.format(initQuery, spatialDataHandling.getHeaders(tableSchemaVO));
+      // Fixed template: the paths are passed as arguments, so a '%' in them is never read as a format instruction
+      createTableQuery = String.format("CREATE TABLE %s AS SELECT %s FROM %s",
+          parquetInnerFolderPath, spatialDataHandling.getHeaders(tableSchemaVO), dremioPathForCsvFile);
     } else {
       createTableQuery = "CREATE TABLE " + parquetInnerFolderPath + " AS SELECT * FROM " + dremioPathForCsvFile;
     }

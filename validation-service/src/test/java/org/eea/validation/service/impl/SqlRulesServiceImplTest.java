@@ -234,7 +234,7 @@ public class SqlRulesServiceImplTest {
     Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(
                     Mockito.anyLong(),
                     Mockito.anyString()))
-            .thenReturn("mocked-sql");
+            .thenReturn("SELECT mocked-sql");
 
     sqlRulesServiceImpl.validateSQLRule(datasetId, datasetSchemaId, rule);
 
@@ -878,7 +878,7 @@ public class SqlRulesServiceImplTest {
   @Test(expected = EEAInvalidSQLException.class)
   public void runSQLRuleInvalidSQLExceptionTest() throws EEAException {
 
-    String sqlRule = "WRONG SQL RULE";
+    String sqlRule = "SELECT WRONG SQL RULE";
     DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
     datasetMetabaseVO.setDataflowId(1L);
     datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.EUDATASET);
@@ -911,6 +911,96 @@ public class SqlRulesServiceImplTest {
       assertEquals("SQL Command not allowed in SQL Rule.", e.getMessage());
       throw e;
     }
+  }
+
+  @Test(expected = EEAForbiddenSQLCommandException.class)
+  public void runSQLRuleCreateTableAsSelectIsForbiddenTest() throws EEAException {
+    DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
+    datasetMetabaseVO.setDataflowId(1L);
+    datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.EUDATASET);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(datasetMetabaseVO);
+
+    sqlRulesServiceImpl.runSqlRule(1L, "CREATE TABLE copy_table AS SELECT * FROM dataset_1.table_value", false);
+  }
+
+  @Test(expected = EEAForbiddenSQLCommandException.class)
+  public void runSQLRuleAlterIsForbiddenTest() throws EEAException {
+    DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
+    datasetMetabaseVO.setDataflowId(1L);
+    datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.EUDATASET);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(datasetMetabaseVO);
+
+    sqlRulesServiceImpl.runSqlRule(1L, "ALTER TABLE dataset_1.table_value REFRESH METADATA", false);
+  }
+
+  @Test
+  public void runSQLRuleWithAndParenthesesAreAllowedTest() throws EEAException {
+    DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
+    datasetMetabaseVO.setDataflowId(1L);
+    datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.EUDATASET);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(datasetMetabaseVO);
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(), Mockito.anyString(),
+        Mockito.any())).thenAnswer(inv -> inv.getArgument(1));
+
+    String withRule = "with t as (select * from dataset_1.table_value) select * from t";
+    String parenthesesRule = "  (SELECT * from dataset_1.table_value)";
+    sqlRulesServiceImpl.runSqlRule(1L, withRule, true, null);
+    sqlRulesServiceImpl.runSqlRule(1L, parenthesesRule, true, null);
+
+    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + withRule, 1L);
+    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + parenthesesRule, 1L);
+  }
+
+  @Test
+  public void runSQLRuleLeadingCommentsAreAllowedTest() throws EEAException {
+    DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
+    datasetMetabaseVO.setDataflowId(1L);
+    datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.EUDATASET);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(datasetMetabaseVO);
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(), Mockito.anyString(),
+        Mockito.any())).thenAnswer(inv -> inv.getArgument(1));
+
+    String lineCommentRule = "--test\nselect * from dataset_1.table_value";
+    String slashCommentRule = "//test\r\nselect * from dataset_1.table_value";
+    String blockCommentRule = "/* test\n */ (SELECT * from dataset_1.table_value)";
+    sqlRulesServiceImpl.runSqlRule(1L, lineCommentRule, true, null);
+    sqlRulesServiceImpl.runSqlRule(1L, slashCommentRule, true, null);
+    sqlRulesServiceImpl.runSqlRule(1L, blockCommentRule, true, null);
+
+    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + lineCommentRule, 1L);
+    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + slashCommentRule, 1L);
+    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + blockCommentRule, 1L);
+  }
+
+  @Test
+  public void runSQLRuleLongLeadingSpacesAreAllowedTest() throws EEAException {
+    DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
+    datasetMetabaseVO.setDataflowId(1L);
+    datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.EUDATASET);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(datasetMetabaseVO);
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(), Mockito.anyString(),
+        Mockito.any())).thenAnswer(inv -> inv.getArgument(1));
+
+    String longSpacesRule = " \n".repeat(5000) + "SELECT * from dataset_1.table_value";
+    sqlRulesServiceImpl.runSqlRule(1L, longSpacesRule, true, null);
+
+    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + longSpacesRule, 1L);
+  }
+
+  @Test(expected = EEAForbiddenSQLCommandException.class)
+  public void runSQLRuleCommentBeforeCreateIsForbiddenTest() throws EEAException {
+    DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
+    datasetMetabaseVO.setDataflowId(1L);
+    datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.EUDATASET);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(datasetMetabaseVO);
+
+    sqlRulesServiceImpl.runSqlRule(1L, "/* SELECT */ --select\nCREATE TABLE copy_table AS SELECT * FROM dataset_1.table_value", true, null);
   }
 
   @Test
