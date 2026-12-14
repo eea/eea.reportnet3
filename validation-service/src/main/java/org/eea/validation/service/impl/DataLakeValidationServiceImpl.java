@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.eea.utils.LiteralConstants.*;
 
@@ -30,6 +31,9 @@ public class DataLakeValidationServiceImpl implements DataLakeValidationService 
     private ValidationHelper validationHelper;
     private static final String TABLE = "table";
     private static final String FIELD = "field";
+    /** The columns the grouped validation list can be sorted by (the aliases of its query). */
+    private static final Set<String> SORTABLE_COLUMNS = Set.of("typeEntity", "tableName",
+            "fieldName", "shortCode", "levelError", "message", "numberOfRecords");
 
     /** The max errors. */
     @Value(value = "${validation.maximumErrors}")
@@ -182,7 +186,9 @@ public class DataLakeValidationServiceImpl implements DataLakeValidationService 
      * @return the string
      */
     private String addOrderByDL(String headerField, Boolean asc) {
-        return StringUtils.isBlank(headerField) ? "order by shortCode asc"
+        // The column is written into the SQL, so only a known column is accepted
+        return StringUtils.isBlank(headerField) || !SORTABLE_COLUMNS.contains(headerField)
+                ? "order by shortCode asc"
                 : "order by " + headerField + (asc ? " asc" : " desc");
     }
 }

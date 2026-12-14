@@ -1,7 +1,9 @@
 package org.eea.lock.service;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,6 +12,7 @@ import org.eea.exception.EEAException;
 import org.eea.interfaces.vo.lock.LockVO;
 import org.eea.interfaces.vo.lock.enums.LockType;
 import org.eea.lock.mapper.LockMapper;
+import org.eea.lock.mapper.LockMapperImpl;
 import org.eea.lock.persistence.domain.Lock;
 import org.eea.lock.persistence.repository.LockRepository;
 import org.eea.lock.service.impl.LockServiceImpl;
@@ -132,5 +135,29 @@ public class LockServiceImplTest {
     Mockito.when(lockRepository.findAll()).thenReturn(list);
     Mockito.when(lockMapper.entityToClass(Mockito.any())).thenReturn(new LockVO());
     Assert.assertFalse(lockServiceImpl.findAll().isEmpty());
+  }
+
+  /**
+   * CWE-502: the ids of a lock read back from its stored (JSON) form still match, and a lock whose
+   * stored criteria cannot be read is skipped instead of failing the search.
+   */
+  @Test
+  public void findAllByCriteriaMatchesStoredIdsAndSkipsUnreadableCriteriaTest() {
+    LockMapper storedFormMapper = new LockMapperImpl();
+    Map<String, Object> criteria = new HashMap<>();
+    criteria.put("signature", "signature");
+    criteria.put("datasetId", 1234L);
+    LockVO storedLock = storedFormMapper.entityToClass(storedFormMapper
+        .classToEntity(new LockVO(new Timestamp(1L), "user", LockType.METHOD, 1, criteria)));
+    Lock unreadable = new Lock();
+    unreadable.setId(2);
+    unreadable.setLockCriteria("not json".getBytes(StandardCharsets.UTF_8));
+    LockVO unreadableLock = storedFormMapper.entityToClass(unreadable);
+
+    List<LockVO> result =
+        lockServiceImpl.findAllByCriteria(Arrays.asList(storedLock, unreadableLock), 1234L);
+
+    Assert.assertEquals(1, result.size());
+    Assert.assertEquals(Integer.valueOf(1), result.get(0).getId());
   }
 }

@@ -128,6 +128,10 @@ public class PreparationDatasetServiceImpl implements PreparationDatasetService 
     @Transactional
     public void createPreparationDataset(Long dataflowId, PreparationDatasetVO vo) throws EEAException {
 
+        if (!S3PathResolver.isValidPreparationCode(vo.getCode())) {
+            throw new EEAException("Preparation dataset code can only contain letters, numbers, spaces, underscores and hyphens");
+        }
+
         if (preparationDatasetRepository.existsByDataflowIdAndProviderIdAndCode(dataflowId, vo.getProviderId(), vo.getCode())) {
             throw new EEAException("Preparation dataset with this code already exists");
         }

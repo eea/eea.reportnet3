@@ -55,6 +55,12 @@ public class SQLCountryCompanyOrganizationCodeUtils {
       providerCode = validateAsProviderCode;
     }
 
+    // The code is placed inside the SQL after the rule checks, so double its quotes to keep it a
+    // plain text value
+    if (providerCode != null) {
+      providerCode = providerCode.replace("'", "''");
+    }
+
     return sqlCode
             .replace("{%R3_COUNTRY_CODE%}", providerCode)
             .replace("{%R3_COMPANY_CODE%}", providerCode)

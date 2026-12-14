@@ -91,6 +91,7 @@ import java.nio.file.Paths;
 import java.sql.*;
 import java.util.Date;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -153,6 +154,9 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
   /** The Constant GRANT_ALL_PRIVILEGES_ON_ALL_SEQUENCES_ON_SCHEMA: {@value}. */
   private static final String GRANT_ALL_PRIVILEGES_ON_ALL_SEQUENCES_ON_SCHEMA =
           "grant all privileges on all sequences in schema %s to %s;";
+
+  /** The only accepted form of a dataset schema name: "dataset_" followed by the dataset id. */
+  private static final Pattern VALID_DATASET_NAME = Pattern.compile("dataset_\\d+");
 
   /** The Constant QUERY_FILTER_BY_ID_RECORD: {@value}. */
   private static final String QUERY_FILTER_BY_ID_RECORD =
@@ -539,6 +543,13 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
   @Async
   public void createEmptyDataSet(String datasetName, String idDatasetSchema)
           throws RecordStoreAccessException {
+
+    // The name is written into the SQL below, so only accept the form RN3 itself generates
+    if (datasetName == null || !VALID_DATASET_NAME.matcher(datasetName).matches()) {
+      LOG.error("Invalid dataset name, the empty dataset is not created. idDatasetSchema {}",
+          idDatasetSchema);
+      throw new RecordStoreAccessException("Invalid dataset name");
+    }
 
     final List<String> commands = new ArrayList<>();
     // read file into stream, try-with-resources
@@ -1490,12 +1501,13 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
       LOG.info(
               "Method recoverCheckForStuckFile called for datasetId {}, firstFieldId {} and lastFieldId {}",
               datasetId, firstFieldId, lastFieldId);
+      // The field ids come from the request, so they are passed as parameters, not written into the SQL
       StringBuilder sql =
               new StringBuilder("SELECT count(ID) FROM dataset_").append(datasetId)
-                      .append(".field_value fv where fv.ID in('").append(firstFieldId).append("','")
-                      .append(lastFieldId).append("');");
+                      .append(".field_value fv where fv.ID in(?,?)");
 
-      Integer result = jdbcTemplate.queryForObject(sql.toString(), Integer.class);
+      Integer result = jdbcTemplate.queryForObject(sql.toString(), Integer.class, firstFieldId,
+              lastFieldId);
       LOG.info("Method recoverCheckForStuckFile query {} returned {} ", sql, result);
 
       return result == 2;

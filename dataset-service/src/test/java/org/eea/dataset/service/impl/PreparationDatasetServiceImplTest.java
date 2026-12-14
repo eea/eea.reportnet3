@@ -149,6 +149,14 @@ public class PreparationDatasetServiceImplTest {
         Mockito.verify(repository).save(Mockito.any(PreparationDataset.class));
     }
 
+    @Test(expected = EEAException.class)
+    public void createPreparationDatasetInvalidCodeTest() throws Exception {
+
+        vo.setCode("x' OR '1'='1");
+
+        service.createPreparationDataset(10L, vo);
+    }
+
     // =========================
     // deletePreparationDatasetById
     // =========================

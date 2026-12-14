@@ -2996,7 +2996,9 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
         String icebergTablePath = s3ServicePrivate.getTableAsFolderQueryPath(s3IcebergTablePathResolver, S3_TABLE_AS_FOLDER_QUERY_PATH);
         //check if table exists
         if (s3HelperPrivate.checkFolderExist(s3IcebergTablePathResolver, S3_TABLE_NAME_FOLDER_PATH) && dremioHelperService.checkFolderPromoted(s3IcebergTablePathResolver, tableName)){
-            String getRecordIdOfDuplicate =  "SELECT " + PARQUET_RECORD_ID_COLUMN_HEADER + " FROM " + icebergTablePath + " WHERE " + UtilityClass.addQuotesToFieldNames(fieldVO.getName()) + " = '" + fieldVO.getValue() + "' LIMIT 1";
+            // The value is written inside SQL quotes, so double its quotes to keep it a plain text value
+            String escapedValue = fieldVO.getValue() == null ? null : fieldVO.getValue().replace("'", "''");
+            String getRecordIdOfDuplicate =  "SELECT " + PARQUET_RECORD_ID_COLUMN_HEADER + " FROM " + icebergTablePath + " WHERE " + UtilityClass.addQuotesToFieldNames(fieldVO.getName()) + " = '" + escapedValue + "' LIMIT 1";
             try {
                 String recordId = dremioJdbcTemplate.queryForObject(getRecordIdOfDuplicate, String.class);
                 LOG.info("Found duplicate value in table {} for field {} and value {} in recordId {}", icebergTablePath, fieldVO.getName(), fieldVO.getValue(), recordId);
@@ -3018,7 +3020,15 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
             String recordId
     ) throws EEAException {
 
-
+        // The field name is written into the SQL, so it must be a field of this table
+        boolean isFieldOfTable = tableSchemaVO.getRecordSchema() != null
+                && tableSchemaVO.getRecordSchema().getFieldSchema() != null
+                && tableSchemaVO.getRecordSchema().getFieldSchema().stream()
+                        .anyMatch(field -> field.getName() != null
+                                && field.getName().equals(geometryColumnFieldId));
+        if (!isFieldOfTable) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, EEAErrorMessage.FIELD_NOT_FOUND);
+        }
 
         // 1. ROOT resolve
         S3PathResolver s3RootResolver =
@@ -3075,7 +3085,7 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
         String sql =
                 "SELECT ST_AsGeoJSON(" + UtilityClass.addQuotesToFieldNames(geometryColumnFieldId) + ") " +
                         "FROM " + tablePath + " " +
-                        "WHERE " + PARQUET_RECORD_ID_COLUMN_HEADER + " = '" + recordId + "'";
+                        "WHERE " + PARQUET_RECORD_ID_COLUMN_HEADER + " = '" + recordId.replace("'", "''") + "'";
 
         LOG.info("Executing geometry GeoJSON query: {}", sql);
 
