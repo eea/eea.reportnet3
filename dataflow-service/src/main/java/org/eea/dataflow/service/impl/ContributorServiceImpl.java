@@ -822,7 +822,7 @@ public class ContributorServiceImpl implements ContributorService {
         }
         for (ResourceAccessVO resource : resourceAccessVOs) {
           if (reportings != null && !reportings.isEmpty()
-              && contributorVO.getRole().contains(LiteralConstants.REPORTER + "_")
+              && isReporterRole(contributorVO.getRole())
               && resource.getId().equals(reportings.get(0))
               && resource.getResource().equals(ResourceTypeEnum.DATASET)
               && SecurityRoleEnum.LEAD_REPORTER.equals(resource.getRole())) {
@@ -832,11 +832,11 @@ public class ContributorServiceImpl implements ContributorService {
           }
           if (resource.getId().equals(dataflowId)
               && resource.getResource().equals(ResourceTypeEnum.DATAFLOW)) {
-            if (contributorVO.getRole().contains(LiteralConstants.REPORTER + "_")
-                && resource.getRole().toString().contains(LiteralConstants.REPORTER + "_")) {
+            if (isReporterRole(contributorVO.getRole())
+                && isReporterRole(resource.getRole().toString())) {
               resourceAccess = resource;
-            } else if (!contributorVO.getRole().contains(LiteralConstants.REPORTER + "_")
-                && !resource.getRole().toString().contains(LiteralConstants.REPORTER + "_")) {
+            } else if (!isReporterRole(contributorVO.getRole())
+                && !isReporterRole(resource.getRole().toString())) {
               resourceAccess = resource;
               break;
             }
@@ -971,6 +971,18 @@ public class ContributorServiceImpl implements ContributorService {
       }
     }
     return result;
+  }
+
+  /**
+   * Checks if the role is a reporter role.
+   *
+   * @param role the role
+   * @return true, if is reporter role
+   */
+  private boolean isReporterRole(String role) {
+    return SecurityRoleEnum.REPORTER_READ.toString().equals(role)
+        || SecurityRoleEnum.REPORTER_WRITE.toString().equals(role)
+        || SecurityRoleEnum.REPORTER_PARTITIONED.toString().equals(role);
   }
 
   /**

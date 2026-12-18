@@ -1,15 +1,19 @@
 package org.eea.dataset.service.helper;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -58,6 +62,7 @@ import org.eea.dataset.persistence.schemas.repository.RulesRepository;
 import org.eea.dataset.persistence.schemas.repository.SchemasRepository;
 import org.eea.dataset.persistence.schemas.repository.UniqueConstraintRepository;
 import org.eea.dataset.service.DatasetMetabaseService;
+import org.eea.dataset.service.DatasetSchemaService;
 import org.eea.dataset.service.DatasetService;
 import org.eea.dataset.service.file.BoundedZipInputStream;
 import org.eea.dataset.service.file.FileParseContextImpl;
@@ -71,6 +76,7 @@ import org.eea.interfaces.controller.dataflow.DataFlowController.DataFlowControl
 import org.eea.interfaces.controller.dataflow.IntegrationController.IntegrationControllerZuul;
 import org.eea.interfaces.controller.dataflow.RepresentativeController.RepresentativeControllerZuul;
 import org.eea.interfaces.controller.orchestrator.JobController.JobControllerZuul;
+import org.eea.interfaces.controller.recordstore.ProcessController.ProcessControllerZuul;
 import org.eea.interfaces.controller.recordstore.RecordStoreController.RecordStoreControllerZuul;
 import org.eea.interfaces.controller.validation.RulesController.RulesControllerZuul;
 import org.eea.interfaces.vo.dataflow.DataFlowVO;
@@ -91,9 +97,11 @@ import org.eea.interfaces.vo.dataset.enums.DataType;
 import org.eea.interfaces.vo.dataset.enums.DatasetTypeEnum;
 import org.eea.interfaces.vo.dataset.enums.FileTypeEnum;
 import org.eea.interfaces.vo.integration.IntegrationVO;
+import org.eea.interfaces.vo.orchestrator.enums.JobInfoEnum;
 import org.eea.kafka.utils.KafkaSenderUtils;
 import org.eea.lock.service.LockService;
 import org.junit.*;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -228,6 +236,17 @@ public class FileTreatmentHelperTest {
   /** The jobControllerZuul. */
   @Mock
   private JobControllerZuul jobControllerZuul;
+
+  /** The processControllerZuul. */
+  @Mock
+  private ProcessControllerZuul processControllerZuul;
+
+  /** The dataset schema service. */
+  @Mock
+  private DatasetSchemaService datasetSchemaService;
+
+  @Rule
+  public TemporaryFolder folder = new TemporaryFolder();
 
   /**
    * Inits the mocks.
@@ -1191,6 +1210,118 @@ public class FileTreatmentHelperTest {
     } finally {
       FileUtils.deleteDirectory(folder);
     }
+  }
+
+  /** skipLine must see the same lines as readLine, for every kind of line break. */
+  @Test
+  public void skipLineCountsTheSameLinesAsReadLineTest() throws IOException {
+    String[] texts = {"", "a", "a\n", "a\r", "a\r\n", "\n", "\r\n\r\n", "a\n\nb", "a\r\rb", "a\n\rb",
+        "a\r\nb\r\n", "a\r\nb\nc\rd"};
+    for (String text : texts) {
+      BufferedReader expected = new BufferedReader(new StringReader(text));
+      BufferedReader actual = new BufferedReader(new StringReader(text));
+      while (expected.readLine() != null) {
+        assertTrue("Missing line in " + Arrays.toString(text.toCharArray()),
+            FileTreatmentHelper.skipLine(actual));
+      }
+      assertFalse("Extra line in " + Arrays.toString(text.toCharArray()),
+          FileTreatmentHelper.skipLine(actual));
+    }
+  }
+
+  /** CWE-400: a line is skipped without loading it in memory. */
+  @Test
+  public void skipLineDoesNotLoadTheLineTest() throws IOException {
+    BufferedReader reader = new BufferedReader(new StringReader("header\nrow")) {
+      @Override
+      public String readLine() {
+        throw new AssertionError("The whole line was loaded in memory");
+      }
+    };
+    assertTrue(FileTreatmentHelper.skipLine(reader));
+    assertEquals('r', reader.read());
+  }
+
+  @Test
+  public void readHeaderLineReturnsFirstLineTest() throws IOException {
+    assertEquals("a|b", FileTreatmentHelper.readHeaderLine(new StringReader("a|b\r\n1|2")));
+  }
+
+  @Test
+  public void readHeaderLineEmptyFileReturnsNullTest() throws IOException {
+    assertNull(FileTreatmentHelper.readHeaderLine(new StringReader("")));
+  }
+
+  @Test
+  public void readHeaderLineOfMaximumLengthIsNotCutTest() throws IOException {
+    String header = "x".repeat(FileTreatmentHelper.MAX_HEADER_LENGTH);
+    assertEquals(header, FileTreatmentHelper.readHeaderLine(new StringReader(header + "\n1|2")));
+  }
+
+  /** CWE-400: a header that never ends is not read whole, and it is not used. */
+  @Test
+  public void readHeaderLineOverMaximumLengthIsEmptyTest() throws IOException {
+    StringReader reader = new StringReader("x".repeat(FileTreatmentHelper.MAX_HEADER_LENGTH + 10));
+    assertEquals("", FileTreatmentHelper.readHeaderLine(reader));
+    assertEquals('x', reader.read());
+  }
+
+  @Test
+  public void validateFileHeadersKeepsFileWithMatchingHeaderTest() throws Exception {
+    assertEquals(1, validateFileHeaders("code|name\n1|2").size());
+  }
+
+  /** Without its end, a too long header could look like the header of the schema. */
+  @Test
+  public void validateFileHeadersRemovesFileWithTooLongHeaderTest() throws Exception {
+    for (String filler : new String[] {"|", "\""}) {
+      String header = "code|name" + filler.repeat(FileTreatmentHelper.MAX_HEADER_LENGTH) + "|other";
+      assertTrue("Kept with " + filler, validateFileHeaders(header + "\n1|2").isEmpty());
+    }
+  }
+
+  @Test
+  public void validateFileHasDataRemovesFileWithOnlyHeaderTest() throws Exception {
+    for (String content : new String[] {"", "a|b", "a|b\n", "a|b\r\n", "a|b\r"}) {
+      assertTrue("Kept: " + content, validateFileHasData(content).isEmpty());
+    }
+    Mockito.verify(jobControllerZuul, times(5)).updateJobInfo(1L,
+        JobInfoEnum.ERROR_ALL_FILES_ARE_EMPTY, null);
+  }
+
+  @Test
+  public void validateFileHasDataKeepsFileWithDataTest() throws Exception {
+    for (String content : new String[] {"a|b\n1|2", "a|b\r\n1|2\r\n", "a|b\r1|2", "a|b\n\n",
+        "a|b\r\n\r\n"}) {
+      assertEquals("Removed: " + content, 1, validateFileHasData(content).size());
+    }
+  }
+
+  private List<File> validateFileHeaders(String content) throws Exception {
+    File file = folder.newFile();
+    Files.write(file.toPath(), content.getBytes());
+    when(datasetService.getMimetype(Mockito.any())).thenReturn("csv");
+    FieldSchema code = new FieldSchema();
+    code.setHeaderName("code");
+    FieldSchema name = new FieldSchema();
+    name.setHeaderName("name");
+    RecordSchema recordSchema = new RecordSchema();
+    recordSchema.setFieldSchema(Arrays.asList(code, name));
+    TableSchema tableSchema = new TableSchema();
+    tableSchema.setIdTableSchema(new ObjectId());
+    tableSchema.setRecordSchema(recordSchema);
+    DataSetSchema schema = new DataSetSchema();
+    schema.setTableSchemas(Arrays.asList(tableSchema));
+    return fileTreatmentHelper.validateFileHeaders(tableSchema.getIdTableSchema().toString(), schema,
+        "file.csv", new ArrayList<>(Arrays.asList(file)), "|", "process", 1L, 1L);
+  }
+
+  private List<File> validateFileHasData(String content) throws Exception {
+    File file = folder.newFile();
+    Files.write(file.toPath(), content.getBytes());
+    when(datasetService.getMimetype(Mockito.any())).thenReturn("csv");
+    return fileTreatmentHelper.validateFileHasData(null, new DataSetSchema(), "file.csv",
+        new ArrayList<>(Arrays.asList(file)), "process", 1L, 1L);
   }
 
   @After

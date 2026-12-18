@@ -1,5 +1,6 @@
 package org.eea.dataflow.controller;
 
+import java.util.Arrays;
 import java.util.List;
 
 import com.netflix.hystrix.contrib.javanica.annotation.HystrixProperty;
@@ -60,6 +61,15 @@ public class ContributorControllerImpl implements ContributorController {
    */
   private static final String THE_EMAIL_NOT_EXISTS = "The email %s doesn't exist in repornet";
 
+  /** The roles that can be assigned to a reporter. */
+  private static final List<String> REPORTER_ROLES = Arrays.asList(
+      SecurityRoleEnum.REPORTER_READ.toString(), SecurityRoleEnum.REPORTER_WRITE.toString());
+
+  /** The roles that can be assigned to a requester. */
+  private static final List<String> REQUESTER_ROLES = Arrays.asList(
+      SecurityRoleEnum.DATA_STEWARD.toString(), SecurityRoleEnum.DATA_CUSTODIAN.toString(),
+      SecurityRoleEnum.STEWARD_SUPPORT.toString(), SecurityRoleEnum.DATA_OBSERVER.toString(),
+      SecurityRoleEnum.EDITOR_READ.toString(), SecurityRoleEnum.EDITOR_WRITE.toString());
 
   /**
    * The contributor service.
@@ -283,6 +293,7 @@ public class ContributorControllerImpl implements ContributorController {
           value = "Contributors Properties") @RequestBody ContributorVO contributorVO) {
     // check permission not allowed for custodian in bdr dataflow
     checkIsBussinesCustodian(dataflowId);
+    checkRoleAllowed(contributorVO, REQUESTER_ROLES);
     // we can only update an editor, reporter or reporter partition role
     // mock
     String message = "";
@@ -353,6 +364,7 @@ public class ContributorControllerImpl implements ContributorController {
       @ApiParam(type = "Object",
           value = "Contributors Properties") @RequestBody ContributorVO contributorVO) {
     checkReporterManagement(dataflowId, dataProviderId);
+    checkRoleAllowed(contributorVO, REPORTER_ROLES);
     // we can only update an editor, reporter or reporter partition role
     String message = "";
     HttpStatus status = HttpStatus.OK;
@@ -528,6 +540,20 @@ public class ContributorControllerImpl implements ContributorController {
       LOG.error("Reporter management not allowed: dataflowId={}, dataProviderId={}", dataflowId,
           dataProviderId);
       throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    }
+  }
+
+  /**
+   * Refuses a role that cannot be assigned through the endpoint.
+   *
+   * @param contributorVO the contributor VO
+   * @param allowedRoles the roles the endpoint can assign
+   */
+  private void checkRoleAllowed(ContributorVO contributorVO, List<String> allowedRoles) {
+    if (null != contributorVO && !allowedRoles.contains(contributorVO.getRole())) {
+      LOG.error("Role {} cannot be assigned through this endpoint", contributorVO.getRole());
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, new StringBuilder("Role ")
+          .append(contributorVO.getRole()).append(" cannot be assigned").toString());
     }
   }
 }

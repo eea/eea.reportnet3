@@ -10,6 +10,7 @@ import feign.FeignException;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.input.BOMInputStream;
+import org.apache.commons.io.input.BoundedReader;
 import org.apache.commons.lang.StringUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.bson.types.ObjectId;
@@ -403,6 +404,9 @@ public class FileTreatmentHelper implements DisposableBean {
 
     /** File types the internal import can actually process (ZIP entries are filtered to CSV). */
     private static final Set<String> SUPPORTED_IMPORT_TYPES = Set.of("csv", "zip", "xlsx");
+
+    /** Maximum number of characters read from the header of a CSV file. */
+    static final int MAX_HEADER_LENGTH = 1_000_000;
 
 
     /**
@@ -1951,8 +1955,7 @@ public class FileTreatmentHelper implements DisposableBean {
             String detectedCharset = detectEncoding(file.getAbsolutePath());
 
             try (Reader reader = new InputStreamReader(new BOMInputStream(new FileInputStream(file)), Charset.forName(detectedCharset))) {
-                BufferedReader bufferedReader = new BufferedReader(reader);
-                String headerLine = bufferedReader.readLine();
+                String headerLine = readHeaderLine(reader);
                 String usedDelimiter = (delimiter != null) ? delimiter : String.valueOf(loadDataDelimiter);
 
                 // Original CSV header list.
@@ -2020,6 +2023,45 @@ public class FileTreatmentHelper implements DisposableBean {
     }
 
     /**
+     * Reads the header of a CSV file, up to {@link #MAX_HEADER_LENGTH} characters (CWE-400). A longer
+     * header is returned empty, so it never matches the schema.
+     *
+     * @param reader the reader, at the start of the file
+     * @return the header, or null if the file is empty
+     * @throws IOException if an I/O error occurs during file reading
+     */
+    static String readHeaderLine(Reader reader) throws IOException {
+        String header = new BufferedReader(new BoundedReader(reader, MAX_HEADER_LENGTH + 1)).readLine();
+        return header != null && header.length() > MAX_HEADER_LENGTH ? "" : header;
+    }
+
+    /**
+     * Moves past one line, with the same line breaks as {@link BufferedReader#readLine()}, but without
+     * loading the line in memory (CWE-400).
+     *
+     * @param reader the reader
+     * @return false if there were no more lines
+     * @throws IOException if an I/O error occurs during file reading
+     */
+    static boolean skipLine(BufferedReader reader) throws IOException {
+        int character = reader.read();
+        if (character == -1) {
+            return false;
+        }
+        while (character != -1 && character != '\n' && character != '\r') {
+            character = reader.read();
+        }
+        if (character == '\r') {
+            // "\r\n" is a single line break
+            reader.mark(1);
+            if (reader.read() != '\n') {
+                reader.reset();
+            }
+        }
+        return true;
+    }
+
+    /**
      * Validates CSV files by checking that they contain data.
      *
      * @param tableSchemaId the table schema id
@@ -2039,12 +2081,11 @@ public class FileTreatmentHelper implements DisposableBean {
         while (fileIterator.hasNext()) {
             File file = fileIterator.next();
 
-            int lines = 0;
+            boolean hasData;
 
             try (BufferedReader br = new BufferedReader(new FileReader(file))) {
-                while (br.readLine() != null) {
-                    lines++;
-                }
+                // anything after the header counts as data
+                hasData = skipLine(br) && br.read() != -1;
             }
 
             String fileName = file.getName();
@@ -2054,7 +2095,7 @@ public class FileTreatmentHelper implements DisposableBean {
                 continue;
             }
 
-            if(lines <= 1){
+            if(!hasData){
                 warningList.add(JobInfoEnum.WARNING_SOME_FILES_ARE_EMPTY.getValue(null));
                 LOG.info("One or more of your import files are empty, so some tables could not be populated with data.");
                 fileIterator.remove();
@@ -2828,7 +2869,7 @@ public class FileTreatmentHelper implements DisposableBean {
                     long lines = 0;
                     long startBatchLine = 0;
                     long batchCounter = 0;
-                    while (reader.readLine() != null) {
+                    while (skipLine(reader)) {
                         if (batchCounter == 5000) {
                             this.addImportTaskToProcess(filePath, partition.getId(), idTableSchema,dataflowId, datasetId, fileName, replace,
                                     schema, connectionDataVO, startBatchLine, lines, processId, EventType.COMMAND_IMPORT_CSV_FILE_CHUNK_TO_DATASET, delimiter);

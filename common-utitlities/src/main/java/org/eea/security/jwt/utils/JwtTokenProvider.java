@@ -4,6 +4,7 @@ import static org.keycloak.TokenVerifier.IS_ACTIVE;
 import static org.keycloak.TokenVerifier.SUBJECT_EXISTS_CHECK;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.security.Key;
 import java.security.KeyFactory;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
@@ -33,11 +34,10 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Header;
-import io.jsonwebtoken.Jwt;
+import io.jsonwebtoken.JwsHeader;
 import io.jsonwebtoken.JwtException;
-import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SigningKeyResolverAdapter;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -204,24 +204,20 @@ public class JwtTokenProvider {
    */
   public String retrieveUserEmail(String jwt) {
     try {
-      // Read the issuer and algorithm without trusting them, only to choose the key to verify with
-      int endBodyIndex = jwt.lastIndexOf('.');
-      String withoutSignature = jwt.substring(0, endBodyIndex + 1);
-      Jwt<Header, Claims> untrusted = Jwts.parser().parseClaimsJwt(withoutSignature);
-      String issuer = untrusted.getBody().getIssuer();
-      PublicKey publicKey = null == issuer ? null : this.externalPublicKeys.get(issuer);
-      if (publicKey == null) {
-        log.warn("No public key for issuer {}", issuer);
+      // parseClaimsJws only accepts signed tokens. It asks for the key of the token's issuer and
+      // verifies the signature with it before returning the claims
+      Claims claims = Jwts.parser().setSigningKeyResolver(new SigningKeyResolverAdapter() {
+        @Override
+        public Key resolveSigningKey(JwsHeader header, Claims unverifiedClaims) {
+          return externalPublicKeys.get(unverifiedClaims.getIssuer());
+        }
+      }).parseClaimsJws(jwt).getBody();
+      String issuer = claims.getIssuer();
+      String audience = this.externalAudiences.get(issuer);
+      if (null != audience && !audience.equals(claims.getAudience())) {
+        log.warn("Rejected external token of issuer {}: wrong audience", issuer);
         return null;
       }
-
-      JwtParser parser = Jwts.parser().setSigningKey(publicKey).requireIssuer(issuer);
-      String audience = this.externalAudiences.get(issuer);
-      if (null != audience) {
-        parser.requireAudience(audience);
-      }
-      // parseClaimsJws only accepts signed tokens, and verifies the signature
-      Claims claims = parser.parseClaimsJws(jwt).getBody();
       if (null == claims.getExpiration()) {
         log.warn("Rejected external token of issuer {}: no expiration", issuer);
         return null;

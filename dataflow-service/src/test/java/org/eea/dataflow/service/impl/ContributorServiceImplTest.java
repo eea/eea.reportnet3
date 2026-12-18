@@ -331,6 +331,80 @@ public class ContributorServiceImplTest {
   }
 
   /**
+   * Update contributor reporter write removes the previous reporter read test.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void updateContributorReporterWriteRemovesPreviousReporterReadTest() throws EEAException {
+    ResourceAccessVO resourceAccessVO = new ResourceAccessVO();
+    resourceAccessVO.setId(1L);
+    resourceAccessVO.setResource(ResourceTypeEnum.DATAFLOW);
+    resourceAccessVO.setRole(SecurityRoleEnum.REPORTER_READ);
+    List<ResourceAccessVO> resourceAccessVOs = new ArrayList<>();
+    resourceAccessVOs.add(resourceAccessVO);
+    when(userManagementControllerZull.getResourcesByUserEmail(Mockito.any()))
+        .thenReturn(resourceAccessVOs);
+    ResourceInfoVO resourceInfoVO = new ResourceInfoVO();
+    resourceInfoVO.setName("name");
+    Mockito.when(resourceManagementControllerZull.getResourceDetail(Mockito.any(), Mockito.any()))
+        .thenReturn(resourceInfoVO);
+    contributorVOWrite.setRole("REPORTER_WRITE");
+    contributorServiceImpl.updateContributor(1L, contributorVOWrite, 1L);
+    Mockito.verify(userManagementControllerZull, times(1))
+        .removeContributorsFromResources(Mockito.any());
+  }
+
+  /**
+   * Update contributor editor write keeps the reporter role test.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void updateContributorEditorWriteKeepsReporterRoleTest() throws EEAException {
+    ResourceAccessVO resourceAccessVO = new ResourceAccessVO();
+    resourceAccessVO.setId(1L);
+    resourceAccessVO.setResource(ResourceTypeEnum.DATAFLOW);
+    resourceAccessVO.setRole(SecurityRoleEnum.REPORTER_READ);
+    List<ResourceAccessVO> resourceAccessVOs = new ArrayList<>();
+    resourceAccessVOs.add(resourceAccessVO);
+    when(userManagementControllerZull.getResourcesByUserEmail(Mockito.any()))
+        .thenReturn(resourceAccessVOs);
+    when(dataSetMetabaseControllerZuul.findDesignDataSetIdByDataflowId(1L))
+        .thenReturn(designDatasets);
+    contributorServiceImpl.updateContributor(1L, contributorVOWrite, 1L);
+    Mockito.verify(userManagementControllerZull, Mockito.never())
+        .removeContributorsFromResources(Mockito.any());
+  }
+
+  /**
+   * Update contributor reporter on a lead reporter dataset is rejected test.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void updateContributorReporterOnLeadReporterDatasetIsRejectedTest()
+      throws EEAException {
+    ResourceAccessVO resourceAccessVO = new ResourceAccessVO();
+    resourceAccessVO.setId(1L);
+    resourceAccessVO.setResource(ResourceTypeEnum.DATASET);
+    resourceAccessVO.setRole(SecurityRoleEnum.LEAD_REPORTER);
+    List<ResourceAccessVO> resourceAccessVOs = new ArrayList<>();
+    resourceAccessVOs.add(resourceAccessVO);
+    when(userManagementControllerZull.getResourcesByUserEmail(Mockito.any()))
+        .thenReturn(resourceAccessVOs);
+    when(dataSetMetabaseControllerZuul.findReportingDataSetIdByDataflowId(1L, null))
+        .thenReturn(reportingDatasets);
+    contributorVOWrite.setRole("REPORTER_WRITE");
+    try {
+      contributorServiceImpl.updateContributor(1L, contributorVOWrite, 1L);
+    } catch (ResponseStatusException ex) {
+      assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+      throw ex;
+    }
+  }
+
+  /**
    * Find contributors by resource id editor test.
    */
   @Test

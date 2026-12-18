@@ -211,6 +211,25 @@ public class JwtTokenProviderTest {
   }
 
   @Test
+  public void retrieveUserEmailRejectsTokenWithSignatureRemoved() throws Exception {
+    KeyPair keys = configureExternalIssuer(new HashMap<>());
+    String jwt = Jwts.builder().setIssuer(ISSUER).claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.RS256, keys.getPrivate()).compact();
+
+    Assert.assertNull(
+        jwtTokenProvider.retrieveUserEmail(jwt.substring(0, jwt.lastIndexOf('.') + 1)));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsSignedTokenWithoutIssuer() throws Exception {
+    KeyPair keys = configureExternalIssuer(new HashMap<>());
+    String jwt = Jwts.builder().claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.RS256, keys.getPrivate()).compact();
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
   public void retrieveUserEmailRejectsTokenSignedWithAnotherKey() throws Exception {
     configureExternalIssuer(new HashMap<>());
     KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
