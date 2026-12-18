@@ -30,6 +30,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.Date;
 import java.util.List;
 
@@ -82,8 +83,7 @@ public class DocumentServiceDLImpl implements DocumentServiceDL {
             if (!folder.exists()) {
                 folder.mkdir();
             }
-            String filePathInReportnet = folder.getAbsolutePath() + "/" + multipartFile.getOriginalFilename();
-            File file = new File(filePathInReportnet);
+            File file = Path.of(folder.getAbsolutePath(), FilenameUtils.getName(multipartFile.getOriginalFilename())).toFile();
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 FileCopyUtils.copy(inputStream, fos);
             }

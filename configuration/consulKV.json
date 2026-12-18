@@ -41,7 +41,7 @@
   },
   {
     "key": "config/application/spring.datasource.metasource.password",
-    "value": "JHtNRVRBQkFTRV9DT05ORUNUSU9OX1BBU1NXT1JEOnJvb3R9"
+    "value": "JHtNRVRBQkFTRV9DT05ORUNUSU9OX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/application/spring.datasource.dataset.username",
@@ -49,7 +49,7 @@
   },
   {
     "key": "config/application/spring.datasource.dataset.password",
-    "value": "JHtEQVRBU0VUU19QQVNTV09SRDpyb290fQ=="
+    "value": "JHtEQVRBU0VUU19QQVNTV09SRH0="
   },
   {
     "key": "config/application/spring.datasource.metasource.driver-class-name",
@@ -77,11 +77,11 @@
   },
   {
     "key": "config/dataset/management.endpoints.web.exposure.include",
-    "value": "Kg=="
+    "value": "aGVhbHRoLGluZm8="
   },
   {
     "key": "config/dataset/management.endpoint.health.show-details",
-    "value": "YWx3YXlz"
+    "value": "bmV2ZXI="
   },
   {
     "key": "config/dataset/spring.sleuth.sampler.probability",
@@ -197,11 +197,11 @@
   },
   {
     "key": "config/dataflow/management.endpoints.web.exposure.include",
-    "value": "Kg=="
+    "value": "aGVhbHRoLGluZm8="
   },
   {
     "key": "config/dataflow/management.endpoint.health.show-details",
-    "value": "YWx3YXlz"
+    "value": "bmV2ZXI="
   },
   {
     "key": "config/dataflow/spring.sleuth.sampler.probability",
@@ -237,7 +237,7 @@
   },
   {
     "key": "config/dataflow/integration.fme.token",
-    "value": "JHtGTUVfVE9LRU46QmFzaWMgVW1Wd2IzSjBibVYwTXpwU1pYQnZjblJ1WlhRelh6SXdNakFofQ=="
+    "value": "JHtGTUVfVE9LRU59"
   },
   {
     "key": "config/dataflow/integration.fme.host",
@@ -285,7 +285,7 @@
   },
   {
     "key": "config/recordstore/management.endpoints.web.exposure.include",
-    "value": "Kg=="
+    "value": "aGVhbHRoLGluZm8="
   },
   {
     "key": "config/recordstore/kafka.bootstrapAddress",
@@ -341,7 +341,7 @@
   },
   {
     "key": "config/recordstore/passwordPostgre",
-    "value": "JHtSRUNPUkRTVE9SRV9QQVNTV09SRDpyb290fQ=="
+    "value": "JHtSRUNPUkRTVE9SRV9QQVNTV09SRH0="
   },
   {
     "key": "config/recordstore/connStringPostgree",
@@ -381,11 +381,11 @@
   },
   {
     "key": "config/apiGateway/management.endpoints.web.exposure.include",
-    "value": "Kg=="
+    "value": "aGVhbHRoLGluZm8="
   },
   {
     "key": "config/apiGateway/management.endpoint.health.show-details",
-    "value": "YWx3YXlz"
+    "value": "bmV2ZXI="
   },
   {
     "key": "config/apiGateway/spring.sleuth.sampler.probability",
@@ -717,7 +717,7 @@
   },
   {
     "key": "config/application/mongodb.primary.password",
-    "value": "JHtNT05HT19EQl9QQVNTV09SRDpyb290fQ=="
+    "value": "JHtNT05HT19EQl9QQVNTV09SRH0="
   },
   {
     "key": "config/validation/spring.jpa.hibernate.ddl-auto",
@@ -757,11 +757,11 @@
   },
   {
     "key": "config/validation/management.endpoints.web.exposure.include",
-    "value": "Kg=="
+    "value": "aGVhbHRoLGluZm8="
   },
   {
     "key": "config/validation/management.endpoint.health.show-details",
-    "value": "YWx3YXlz"
+    "value": "bmV2ZXI="
   },
   {
     "key": "config/validation/spring.sleuth.sampler.probability",
@@ -853,11 +853,11 @@
   },
   {
     "key": "config/ums/management.endpoints.web.exposure.include",
-    "value": "Kg=="
+    "value": "aGVhbHRoLGluZm8="
   },
   {
     "key": "config/ums/management.endpoint.health.show-details",
-    "value": "YWx3YXlz"
+    "value": "bmV2ZXI="
   },
   {
     "key": "config/ums/spring.sleuth.sampler.probability",
@@ -901,7 +901,7 @@
   },
   {
     "key": "config/application/eea.keycloak.secret",
-    "value": "JHtLRVlDTE9BS19TRUNSRVQ6MmJjNTA2NzItZTVkNS00OWQzLTkxZWEtMWY1MTdkZTk2ZjczfQ=="
+    "value": "JHtLRVlDTE9BS19TRUNSRVR9"
   },
   {
     "key": "config/application/eea.keycloak.clientId",
@@ -929,7 +929,7 @@
   },
   {
     "key": "config/ums/eea.keycloak.admin.password",
-    "value": "JHtLRVlDTE9BS19BRE1JTl9QQVNTV09SRDphZG1pbn0="
+    "value": "JHtLRVlDTE9BS19BRE1JTl9QQVNTV09SRH0="
   },
   {
     "key": "config/ums/eea.keycloak.admin.token.expiration",
@@ -953,11 +953,11 @@
   },
   {
     "key": "config/communication/management.endpoints.web.exposure.include",
-    "value": "Kg=="
+    "value": "aGVhbHRoLGluZm8="
   },
   {
     "key": "config/communication/management.endpoint.health.show-details",
-    "value": "YWx3YXlz"
+    "value": "bmV2ZXI="
   },
   {
     "key": "config/communication/feign.client.config.default.connectTimeout",
@@ -1057,11 +1057,11 @@
   },
   {
     "key": "config/indexsearch/management.endpoints.web.exposure.include",
-    "value": "Kg=="
+    "value": "aGVhbHRoLGluZm8="
   },
   {
     "key": "config/indexsearch/management.endpoint.health.show-details",
-    "value": "YWx3YXlz"
+    "value": "bmV2ZXI="
   },
   {
     "key": "config/indexsearch/spring.sleuth.sampler.probability",
@@ -1149,7 +1149,7 @@
   },
   {
     "key": "config/application/eea.keycloak.admin.password",
-    "value": "JHtLRVlDTE9BS19BRE1JTl9QQVNTV09SRDoxMjM0fQ=="
+    "value": "JHtLRVlDTE9BS19BRE1JTl9QQVNTV09SRH0="
   },
   {
     "key": "config/application/eea.keycloak.redirect_uri",
@@ -1529,7 +1529,7 @@
   },
   {
     "key": "config/apiGateway/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/apiGateway/management.metrics.export.elastic.enabled",
@@ -1553,7 +1553,7 @@
   },
   {
     "key": "config/collaboration/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/collaboration/management.metrics.export.elastic.enabled",
@@ -1577,7 +1577,7 @@
   },
   {
     "key": "config/communication/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/communication/management.metrics.export.elastic.enabled",
@@ -1601,7 +1601,7 @@
   },
   {
     "key": "config/dataflow/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/dataflow/management.metrics.export.elastic.enabled",
@@ -1625,7 +1625,7 @@
   },
   {
     "key": "config/dataset/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/dataset/management.metrics.export.elastic.enabled",
@@ -1649,7 +1649,7 @@
   },
   {
     "key": "config/document/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/document/management.metrics.export.elastic.enabled",
@@ -1673,7 +1673,7 @@
   },
   {
     "key": "config/recordstore/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/recordstore/management.metrics.export.elastic.enabled",
@@ -1697,7 +1697,7 @@
   },
   {
     "key": "config/rod/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/rod/management.metrics.export.elastic.enabled",
@@ -1721,7 +1721,7 @@
   },
   {
     "key": "config/ums/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/ums/management.metrics.export.elastic.enabled",
@@ -1745,7 +1745,7 @@
   },
   {
     "key": "config/validation/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/validation/management.metrics.export.elastic.enabled",
@@ -1817,7 +1817,7 @@
   },
   {
     "key": "config/orchestrator/management.metrics.export.elastic.password",
-    "value": "JHtFTEFTVElDX1BBU1NXT1JEOldoMXRlVGVhNzB9"
+    "value": "JHtFTEFTVElDX1BBU1NXT1JEfQ=="
   },
   {
     "key": "config/orchestrator/management.metrics.export.elastic.userName",
@@ -1885,7 +1885,7 @@
   },
   {
     "key": "config/application/spring.datasource.orchestratorDb.password",
-    "value": "JHtPUkNIRVNUUkFUT1JfQ09OTkVDVElPTl9QQVNTV09SRDpyb290fQ=="
+    "value": "JHtPUkNIRVNUUkFUT1JfQ09OTkVDVElPTl9QQVNTV09SRH0="
   },
   {
     "key": "config/application/spring.datasource.orchestratorDb.url",
@@ -1913,11 +1913,11 @@
   },
   {
     "key": "config/orchestrator/management.endpoint.health.show-details",
-    "value": "YWx3YXlz"
+    "value": "bmV2ZXI="
   },
   {
     "key": "config/orchestrator/management.endpoints.web.exposure.include",
-    "value": "Kg=="
+    "value": "aGVhbHRoLGluZm8="
   },
   {
     "key": "config/orchestrator/spring.jpa.hibernate.ddl-auto",
@@ -1941,7 +1941,7 @@
   },
   {
     "key": "config/orchestrator/integration.fme.polling.token",
-    "value": "JHtGTUVfVE9LRU46QmFzaWMgVW1Wd2IzSjBibVYwTXpwU1pYQnZjblJ1WlhRelh6SXdNakFofQ=="
+    "value": "JHtGTUVfVE9LRU59"
   },
   {
     "key": "config/orchestrator/scheduling.inQueue.process.inProgress.job.max.ms",
@@ -1961,7 +1961,7 @@
   },
   {
     "key": "config/application/amazon.s3.secretKey",
-    "value": "c2VjcmV0a2V5"
+    "value": "JHtTM19TRUNSRVRfS0VZfQ=="
   },
   {
     "key": "config/application/dremio.driver-class-name",
@@ -1973,7 +1973,7 @@
   },
   {
     "key": "config/application/dremio.password",
-    "value": "cGFzcw=="
+    "value": "JHtEUkVNSU9fUEFTU1dPUkR9"
   },
   {
     "key": "config/application/dremio.url",

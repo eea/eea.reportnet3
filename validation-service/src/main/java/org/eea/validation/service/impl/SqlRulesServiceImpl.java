@@ -19,6 +19,7 @@ import org.bson.types.ObjectId;
 import org.eea.datalake.service.S3Helper;
 import org.eea.datalake.service.S3Service;
 import org.eea.datalake.service.model.S3PathResolver;
+import org.eea.s3configuration.types.S3Configuration;
 import org.eea.exception.EEAException;
 import org.eea.interfaces.controller.dataflow.DataFlowController.DataFlowControllerZuul;
 import org.eea.interfaces.controller.dataflow.RepresentativeController.RepresentativeControllerZuul;
@@ -102,6 +103,14 @@ public class SqlRulesServiceImpl implements SqlRulesService {
       "^(?:[\\s(]++|--[^\\n]*+(?:\\n|$)|//[^\\n]*+(?:\\n|$)|/\\*.*?\\*/)*+(SELECT|WITH)\\b",
       Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
+  /**
+   * Dremio system tables (spaces or comments allowed before the dot), user home spaces and unicode
+   * identifiers (U&"..."), not allowed in a query.
+   */
+  private static final Pattern DREMIO_SYSTEM_REFERENCE = Pattern.compile(
+      "(\\bsys|\"sys\")(?:\\s|/\\*.*?\\*/|--[^\\n]*+|//[^\\n]*+)*+\\.|\\binformation_schema\\b|[\"`]\\s*@|U&\"",
+      Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
   /** The dataset repository. */
   @Autowired
   private DatasetRepository datasetRepository;
@@ -173,6 +182,16 @@ public class SqlRulesServiceImpl implements SqlRulesService {
 
   @Autowired
   private SQLCountryCompanyOrganizationCodeUtils sqlCountryCompanyOrganizationCodeUtils;
+
+  /** The private S3 configuration: its buckets are Dremio sources, not allowed in a query. */
+  @Autowired
+  @Qualifier("s3PrivateConfiguration")
+  private S3Configuration s3PrivateConfiguration;
+
+  /** The public S3 configuration: its bucket is a Dremio source, not allowed in a query. */
+  @Autowired
+  @Qualifier("s3PublicConfiguration")
+  private S3Configuration s3PublicConfiguration;
 
   /** The Constant DATASET_: {@value}. */
   private static final String DATASET = "dataset_";
@@ -822,6 +841,11 @@ public class SqlRulesServiceImpl implements SqlRulesService {
       return false;
     }
 
+    // a Dremio path written in full skips the dataset_<id> access check, so it is not allowed
+    if (referencesDremioSource(query)) {
+      return false;
+    }
+
     String[] queryKeywords = KEYWORDS.split(",");
     for (String word : queryKeywords) {
       String regex = "\\b" + word + "\\b";
@@ -833,6 +857,25 @@ public class SqlRulesServiceImpl implements SqlRulesService {
       }
     }
     return queryContainsKeyword;
+  }
+
+  /**
+   * Whether the query refers to a Dremio source of the buckets, a Dremio system table, a user home
+   * space or a unicode identifier.
+   *
+   * @param query the query
+   * @return true, if it does
+   */
+  @Override
+  public boolean referencesDremioSource(String query) {
+    String lowerCaseQuery = query.toLowerCase();
+    for (String bucketName : Arrays.asList(s3PrivateConfiguration.getS3DefaultBucketName(),
+        s3PrivateConfiguration.getS3IcebergBucketName(), s3PublicConfiguration.getS3DefaultBucketName())) {
+      if (StringUtils.isNotBlank(bucketName) && lowerCaseQuery.contains(bucketName.toLowerCase())) {
+        return true;
+      }
+    }
+    return DREMIO_SYSTEM_REFERENCE.matcher(query).find();
   }
 
   /**

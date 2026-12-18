@@ -656,7 +656,7 @@ public class UserManagementControllerImpl implements UserManagementController {
    */
   @Override
   @PreAuthorize("isAuthenticated()")
-  @PutMapping("/add_user_to_resources")
+  @PutMapping("/private/add_user_to_resources")
   @ApiOperation(value = "Add Resources to Users", hidden = true)
   @ApiResponse(code = 500, message = EEAErrorMessage.PERMISSION_NOT_CREATED)
   public void addUserToResources(@ApiParam(value = "Resources List",
@@ -686,7 +686,7 @@ public class UserManagementControllerImpl implements UserManagementController {
    */
   @Override
   @PreAuthorize("isAuthenticated()")
-  @DeleteMapping("/remove_user_from_resources")
+  @DeleteMapping("/private/remove_user_from_resources")
   @ApiOperation(value = "Remove Resources from Users", hidden = true)
   @ApiResponse(code = 500, message = EEAErrorMessage.PERMISSION_NOT_CREATED)
   public void removeUserFromResources(@ApiParam(value = "Resources List",
@@ -816,7 +816,7 @@ public class UserManagementControllerImpl implements UserManagementController {
 
   @Override
   @HystrixCommand
-  @PostMapping("/authenticateByEmail")
+  @PostMapping("/private/authenticateByEmail")
   @ApiOperation(value = "Authenticate an User by its email.", response = TokenVO.class,
       hidden = true)
   public TokenVO authenticateUserByEmail(@RequestParam("email") String email) {

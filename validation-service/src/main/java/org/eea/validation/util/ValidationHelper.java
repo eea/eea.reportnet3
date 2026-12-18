@@ -1953,7 +1953,8 @@ public class ValidationHelper implements DisposableBean {
    * @return the string
    */
   public String composeListQuery(String originsFilter) {
-    return "('" + originsFilter.replace(",", "','") + "')";
+    // Quotes are doubled so a value cannot close the literal
+    return "('" + originsFilter.replace("'", "''").replace(",", "','") + "')";
   }
 
   /**

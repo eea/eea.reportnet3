@@ -2,8 +2,8 @@ export const UserConfig = {
   getConfiguration: '/user/getAttributes',
   getUserInfo: '/user/getUserByUserId',
   login: '/user/generateTokenByCode?code={:code}',
-  logout: '/user/logout?refreshToken={:refreshToken}',
-  oldLogin: '/user/generateToken?password={:password}&username={:userName}',
-  refreshToken: '/user/refreshToken?refreshToken={:refreshToken}',
+  logout: '/user/logout',
+  oldLogin: '/user/generateToken',
+  refreshToken: '/user/refreshToken',
   updateConfiguration: '/user/updateAttributes'
 };

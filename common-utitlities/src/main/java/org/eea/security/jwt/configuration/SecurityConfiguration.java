@@ -58,6 +58,12 @@ public abstract class SecurityConfiguration extends WebSecurityConfigurerAdapter
    */
   private static final Logger LOG_ERROR = LoggerFactory.getLogger("error_logger");
 
+  /**
+   * The Actuator endpoints that can be called without authentication.
+   */
+  protected static final String[] PUBLIC_ACTUATOR_ENDPOINTS =
+      {"/actuator/health", "/actuator/health/**", "/actuator/info"};
+
 
   /**
    * Configure.
@@ -70,7 +76,10 @@ public abstract class SecurityConfiguration extends WebSecurityConfigurerAdapter
   protected void configure(HttpSecurity http) throws Exception {
     http.csrf().disable().exceptionHandling().authenticationEntryPoint(unauthorizedHandler).and()
         .sessionManagement().sessionCreationPolicy(SessionCreationPolicy.STATELESS).and()
-        .authorizeRequests().antMatchers("/actuator/**").permitAll()
+        // VG-033: only the health check (used by Consul) and info stay anonymous. Every other Actuator endpoint
+        // (heapdump, env, configprops, jolokia, mappings...) is refused, in every service and in the API gateway.
+        .authorizeRequests().antMatchers(PUBLIC_ACTUATOR_ENDPOINTS).permitAll()
+        .antMatchers("/actuator/**").denyAll()
     // .antMatchers("/user/test-security").hasRole("PROVIDER")
 
     ;

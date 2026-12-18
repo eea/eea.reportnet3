@@ -38,9 +38,11 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
@@ -471,6 +473,13 @@ public class ValidationControllerImplTest {
     doNothing().when(validationHelper).updateTaskStatus(anyLong(), any(ProcessStatusEnum.class));
     validationController.restartTask(Long.valueOf(1));
     verify(validationHelper).updateTaskStatus(anyLong(), any(ProcessStatusEnum.class));
+  }
+
+  @Test
+  public void listInProgressValidationTasksForAdminTest() {
+    List<BigInteger> tasks = Arrays.asList(BigInteger.valueOf(15L), BigInteger.valueOf(16L));
+    when(validationHelper.getInProgressValidationTasksThatExceedTime(180L)).thenReturn(tasks);
+    assertEquals(tasks, validationController.listInProgressValidationTasksForAdmin(180L));
   }
 
 }

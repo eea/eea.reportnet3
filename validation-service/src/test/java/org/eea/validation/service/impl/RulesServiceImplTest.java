@@ -39,6 +39,7 @@ import org.eea.validation.persistence.schemas.audit.Audit;
 import org.eea.validation.persistence.schemas.audit.RuleHistoricInfo;
 import org.eea.validation.persistence.schemas.rule.Rule;
 import org.eea.validation.persistence.schemas.rule.RulesSchema;
+import org.eea.validation.service.SqlRulesService;
 import org.eea.validation.util.SQLCountryCompanyOrganizationCodeUtils;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -148,6 +149,9 @@ public class RulesServiceImplTest {
 
   @Mock
   private S3Service s3Service;
+
+  @Mock
+  private SqlRulesService sqlRulesService;
 
   /** The rules service impl. */
   @InjectMocks
@@ -526,6 +530,40 @@ public class RulesServiceImplTest {
     rulesServiceImpl.validateAllRules(1L, false, "user");
     Mockito.verify(kafkaSenderUtils, Mockito.times(1)).releaseNotificableKafkaEvent(Mockito.any(),
             Mockito.any(), Mockito.any());  }
+
+  @Test
+  public void validateAllRulesSQLWithDremioSourceIsNotVerifiedTest() throws EEAException {
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("user");
+    String sql = "SELECT * FROM \"rn3-dataset\".\"rn3-dataset\".\"df-0000002\".\"current\".\"t1\"";
+    String schema = new ObjectId().toString();
+    DataSetMetabaseVO dsMetabaseVO = new DataSetMetabaseVO();
+    dsMetabaseVO.setDataflowId(1L);
+
+    Rule rule = new Rule();
+    rule.setAutomatic(Boolean.FALSE);
+    rule.setSqlSentence(sql);
+    rule.setType(EntityTypeEnum.TABLE);
+    rule.setReferenceId(new ObjectId());
+    rule.setVerified(Boolean.FALSE);
+    rule.setEnabled(Boolean.FALSE);
+    rule.setRuleId(new ObjectId());
+    RulesSchema ruleSchema = new RulesSchema();
+    ruleSchema.setRules(new ArrayList<>(Arrays.asList(rule)));
+
+    Mockito.when(datasetMetabaseController.findDatasetSchemaIdById(Mockito.anyLong())).thenReturn(schema);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong())).thenReturn(dsMetabaseVO);
+    Mockito.when(rulesRepository.findByIdDatasetSchema(Mockito.any())).thenReturn(ruleSchema);
+    Mockito.when(rulesRepository.findSqlRules(Mockito.any())).thenReturn(Arrays.asList(rule));
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(), Mockito.anyString()))
+        .thenAnswer(inv -> inv.getArgument(1));
+    Mockito.when(sqlRulesService.referencesDremioSource(sql)).thenReturn(true);
+
+    rulesServiceImpl.validateAllRules(1L, false, "user");
+
+    assertFalse(rule.getVerified());
+    Mockito.verifyNoInteractions(datasetRepository);
+  }
 
   /**
    * Execute SQL field test.

@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opencsv.CSVWriter;
 import feign.FeignException;
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.input.BOMInputStream;
 import org.apache.commons.lang.StringUtils;
@@ -519,7 +520,7 @@ public class FileTreatmentHelper implements DisposableBean {
             }
 
             // make sure file exists
-            File targetFile = new File(datasetFolder, fileName);
+            File targetFile = new File(datasetFolder, FilenameUtils.getName(fileName));
             if (!targetFile.exists() || !targetFile.isFile()) {
                 LOG.error("Requested file '{}' not found for datasetId {} under path {}", fileName, datasetId, targetFile.getAbsolutePath());
                 throw new EEAException(String.format(EEAErrorMessage.REQUESTED_IMPORT_FILE_NOT_FOUND, datasetId, fileName, datasetFolder.getAbsolutePath()));

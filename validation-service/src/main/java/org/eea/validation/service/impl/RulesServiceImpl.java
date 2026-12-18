@@ -2700,6 +2700,11 @@ public class RulesServiceImpl implements RulesService {
       return false;
     }
 
+    // a Dremio path written in full skips the dataset_<id> access check, so it is not allowed
+    if (sqlRulesService.referencesDremioSource(query)) {
+      return false;
+    }
+
     String[] queryKeywords = KEYWORDS.split(",");
     for (String word : queryKeywords) {
       String regex = "\\b" + word + "\\b";

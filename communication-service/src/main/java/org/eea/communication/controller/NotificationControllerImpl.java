@@ -58,6 +58,10 @@ public class NotificationControllerImpl implements NotificationController {
   @ApiOperation(value = "Create User Notification", hidden = true)
   public void createUserNotification(@ApiParam(
       value = "Notification containing the data") @RequestBody UserNotificationVO userNotificationVO) {
+    // the notification is always for the authenticated user, never for the userId of the request
+    if (null != userNotificationVO && null != userNotificationVO.getContent()) {
+      userNotificationVO.getContent().setUserId(null);
+    }
     try {
       notificationService.createUserNotification(userNotificationVO);
     } catch (EEAException e) {

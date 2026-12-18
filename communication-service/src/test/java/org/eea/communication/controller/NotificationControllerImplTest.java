@@ -10,6 +10,7 @@ import org.eea.communication.service.NotificationService;
 import org.eea.exception.EEAException;
 import org.eea.interfaces.vo.communication.SystemNotificationVO;
 import org.eea.interfaces.vo.communication.UserNotificationContentVO;
+import org.eea.interfaces.vo.communication.UserNotificationVO;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -52,6 +53,17 @@ public class NotificationControllerImplTest {
     Mockito.doNothing().when(notificationService).createUserNotification(Mockito.any());
     notificationControllerImpl.createUserNotification(Mockito.any());
     Mockito.verify(notificationService, times(1)).createUserNotification(Mockito.any());
+  }
+
+  @Test
+  public void testCreateUserNotificationIgnoresUserIdOfRequest() throws EEAException {
+    UserNotificationContentVO content = new UserNotificationContentVO();
+    content.setUserId("anotherUser");
+    UserNotificationVO userNotificationVO = new UserNotificationVO();
+    userNotificationVO.setContent(content);
+    notificationControllerImpl.createUserNotification(userNotificationVO);
+    Mockito.verify(notificationService, times(1)).createUserNotification(userNotificationVO);
+    assertNull(userNotificationVO.getContent().getUserId());
   }
 
   @Test(expected = ResponseStatusException.class)

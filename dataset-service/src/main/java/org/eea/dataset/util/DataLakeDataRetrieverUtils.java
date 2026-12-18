@@ -111,8 +111,7 @@ public class DataLakeDataRetrieverUtils {
      * @param dataQuery
      */
     public static void buildFieldValueFilterQuery(String fieldSchemaId, String fieldValue, Map<String, FieldSchemaVO> fieldIdMap, StringBuilder dataQuery) {
-        // The value is written inside SQL quotes, so double its quotes to keep it a plain text value
-        String escapedValue = fieldValue.replace("'", "''");
+        String escapedFieldValue = escapeSqlLiteral(fieldValue);
         dataQuery.append(" where (");
         FieldSchemaVO filterField = null;
         if(!StringUtils.isBlank(fieldSchemaId)) {
@@ -120,11 +119,11 @@ public class DataLakeDataRetrieverUtils {
         }
         if(filterField != null && filterField.getName() != null){
             //filter only for specific field
-            dataQuery.append(UtilityClass.addQuotesToFieldNames(filterField.getName())).append(" = '").append(escapedValue).append("'");
+            dataQuery.append(UtilityClass.addQuotesToFieldNames(filterField.getName())).append(" = '").append(escapedFieldValue).append("'");
         }
         else{
             List<String> headers = fieldIdMap.values().stream().filter(d -> !spatialDataHandling.getGeoJsonEnums().contains(d.getType())).map(FieldSchemaVO::getName).collect(Collectors.toList());
-            dataQuery.append(UtilityClass.addQuotesToFieldNames(headers.get(0))).append(" like '%").append(escapedValue).append("%'");
+            dataQuery.append(UtilityClass.addQuotesToFieldNames(headers.get(0))).append(" like '%").append(escapedFieldValue).append("%'");
             headers.remove(headers.get(0));
             headers.stream()
                     .map(UtilityClass::addQuotesToFieldNames)
@@ -132,7 +131,7 @@ public class DataLakeDataRetrieverUtils {
                             dataQuery.append(" OR ")
                                     .append(quotedHeader)
                                     .append(" like '%")
-                                    .append(escapedValue)
+                                    .append(escapedFieldValue)
                                     .append("%'")
                     );
         }
@@ -173,7 +172,7 @@ public class DataLakeDataRetrieverUtils {
      */
     private static void buildQcCodeFilterQuery(String fieldValue, StringBuilder dataQuery, boolean levelErrorNotEmpty, String[] qcCodes, String validationTablePath) {
         List<String> qcCodesList = Arrays.asList(qcCodes);
-        String qcCodesValues = qcCodesList.stream() .map(s -> "\'" + s + "\'") .collect(Collectors.joining(", "));
+        String qcCodesValues = qcCodesList.stream() .map(s -> "\'" + escapeSqlLiteral(s) + "\'") .collect(Collectors.joining(", "));
         if (!fieldValue.equals("") || levelErrorNotEmpty) {
             dataQuery.append(" AND ");
         } else {
@@ -206,6 +205,17 @@ public class DataLakeDataRetrieverUtils {
             }
             dataQuery.append(")");
         }
+    }
+
+    /**
+     * Escapes a value written inside a Dremio SQL string literal ('...'): a single quote is doubled,
+     * so the value cannot end the literal and add SQL of its own.
+     *
+     * @param value the value
+     * @return the escaped value
+     */
+    private static String escapeSqlLiteral(String value) {
+        return value.replace("'", "''");
     }
 
     public static List<RecordVO> getRecordVOS(String datasetSchema , TableSchemaVO tableSchemaVO, StringBuilder dataQuery) {

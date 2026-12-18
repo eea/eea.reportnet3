@@ -168,7 +168,7 @@ public interface ValidationController {
    * @param timeInMinutes
    * @return
    */
-  @GetMapping(value = "/listInProgressValidationTasks/{timeInMinutes}")
+  @GetMapping(value = "/private/listInProgressValidationTasks/{timeInMinutes}")
   List<BigInteger> listInProgressValidationTasksThatExceedTime(@PathVariable("timeInMinutes") long timeInMinutes);
 
   /**

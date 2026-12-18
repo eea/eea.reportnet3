@@ -24,6 +24,7 @@ import org.eea.dataset.service.impl.ReferenceDatasetServiceImpl;
 import org.eea.dataset.service.model.TruncateDataset;
 import org.eea.exception.EEAErrorMessage;
 import org.eea.exception.EEAException;
+import org.eea.exception.EEAIllegalArgumentException;
 import org.eea.interfaces.controller.communication.NotificationController.NotificationControllerZuul;
 import org.eea.interfaces.controller.dataflow.DataFlowController.DataFlowControllerZuul;
 import org.eea.interfaces.controller.dataflow.RepresentativeController.RepresentativeControllerZuul;
@@ -471,6 +472,7 @@ public class DatasetControllerImpl implements DatasetController {
     boolean isPreparationDataset = StringUtils.isNotBlank(preparationCode);
     LOG.info("Import endpoint was called for datasetId {} dataflowId {} providerId {} integrationId {} delimiter {} replace {} jobId {} fmeJobId {} and file {}", datasetId, dataflowId, providerId, integrationId, delimiter, replace, jobId, fmeJobId, originalFilename);
     Map<String, Object> result = new HashMap<>();
+    checkProviderBelongsToDataset(datasetId, providerId);
 
     if(!isPreparationDataset) {
       // --- EDITING LOCK CHECK ---
@@ -980,6 +982,11 @@ public class DatasetControllerImpl implements DatasetController {
       LOG.info("Successfully updated records for datasetId {} preparationCode {}", datasetId, preparationCode);
     }
     catch (EEAException e) {
+      if (e instanceof EEAIllegalArgumentException) {
+        LOG.error("Invalid argument for datasetId {}. Message: {}", datasetId, e.getMessage());
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                EEAErrorMessage.INVALID_ARGUMENT + ": " + e.getMessage());
+      }
       LOG.error("Error updating records in the datasetId {} preparationCode {}. Message: {}",
               datasetId, preparationCode, e.getMessage(), e);
       LOG.error("Error updating records in the datasetId {}. Message: {}", datasetId,
@@ -1087,6 +1094,11 @@ public class DatasetControllerImpl implements DatasetController {
       LOG.info("Successfully deleted record with id {} for datasetId {}", recordId, datasetId);
     }
     catch (EEAException e) {
+      if (e instanceof EEAIllegalArgumentException) {
+        LOG.error("Invalid argument for datasetId {}. Message: {}", datasetId, e.getMessage());
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                EEAErrorMessage.INVALID_ARGUMENT + ": " + e.getMessage());
+      }
       LOG.error("Error deleting record with id {} in the datasetId {} preparationCode {}. Message: {}",
               recordId, datasetId, preparationCode, e.getMessage(), e);
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, EEAErrorMessage.DELETING_TABLE_DATA);
@@ -1813,6 +1825,11 @@ public class DatasetControllerImpl implements DatasetController {
         updateRecordHelper.executeFieldUpdateProcess(datasetId, field, updateCascadePK);
       }
     } catch (EEAException e) {
+      if (e instanceof EEAIllegalArgumentException) {
+        LOG.error("Invalid argument for datasetId {}. Message: {}", datasetId, e.getMessage());
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                EEAErrorMessage.INVALID_ARGUMENT + ": " + e.getMessage());
+      }
       LOG.error("Error updating a field in the dataset {}. Message: {}", datasetId,
               e.getMessage(), e);
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, EEAErrorMessage.UPDATING_FIELD);
@@ -1881,6 +1898,11 @@ public class DatasetControllerImpl implements DatasetController {
         }
       }
     } catch (EEAException e) {
+      if (e instanceof EEAIllegalArgumentException) {
+        LOG.error("Invalid argument for datasetId {}. Message: {}", datasetId, e.getMessage());
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                EEAErrorMessage.INVALID_ARGUMENT + ": " + e.getMessage());
+      }
       LOG.error("Error updating a field in the dataset {}. Message: {}", datasetId,
           e.getMessage(), e);
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, EEAErrorMessage.UPDATING_FIELD);
@@ -1902,7 +1924,7 @@ public class DatasetControllerImpl implements DatasetController {
    * @return the field values referenced
    */
   @Override
-  @PreAuthorize("isAuthenticated()")
+  @PreAuthorize("secondLevelAuthorize(#datasetIdOrigin,'DATASET_CUSTODIAN','DATASET_STEWARD','DATASET_OBSERVER','DATASET_STEWARD_SUPPORT','DATASET_LEAD_REPORTER','DATASET_REPORTER_WRITE','DATASET_REPORTER_READ','DATACOLLECTION_CUSTODIAN','DATASCHEMA_CUSTODIAN','DATASCHEMA_STEWARD','DATASCHEMA_EDITOR_WRITE','DATASCHEMA_EDITOR_READ','DATASET_NATIONAL_COORDINATOR','EUDATASET_CUSTODIAN','EUDATASET_STEWARD','EUDATASET_OBSERVER','EUDATASET_STEWARD_SUPPORT','DATACOLLECTION_OBSERVER','DATACOLLECTION_STEWARD_SUPPORT','REFERENCEDATASET_CUSTODIAN','REFERENCEDATASET_LEAD_REPORTER','DATACOLLECTION_STEWARD','REFERENCEDATASET_OBSERVER','REFERENCEDATASET_STEWARD_SUPPORT','REFERENCEDATASET_STEWARD','TESTDATASET_CUSTODIAN','TESTDATASET_STEWARD_SUPPORT','TESTDATASET_STEWARD') OR hasAnyRole('ADMIN') OR (hasAnyRole('DATA_CUSTODIAN','DATA_STEWARD') AND checkAccessReferenceEntity('DATASET',#datasetIdOrigin))")
   @ApiOperation(value = "Get field values referenced", hidden = true)
   @ApiResponses(value = {@ApiResponse(code = 200, message = "Successfully get data"),
           @ApiResponse(code = 500, message = "Error getting data")})
@@ -2319,6 +2341,7 @@ public class DatasetControllerImpl implements DatasetController {
       throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
               String.format(EEAErrorMessage.DATASET_NOT_REPORTABLE, datasetId));
     }
+    checkProviderBelongsToDataset(datasetId, providerId);
     Long jobId = null;
     try {
       //check eligibility of new job
@@ -2432,6 +2455,7 @@ public class DatasetControllerImpl implements DatasetController {
         throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
                 String.format(EEAErrorMessage.DATASET_NOT_REPORTABLE, datasetId));
       }
+      checkProviderBelongsToDataset(datasetId, providerId);
 
       //check if iceberg is enabled
       String userEditingDataset;
@@ -2485,6 +2509,22 @@ public class DatasetControllerImpl implements DatasetController {
     catch(Exception e){
       LOG.error("Unexpected error! Error in etlImportDatasetDL for dataflowId {} datasetId {} and providerId {} and filePathInS3 {} Message: {}", dataflowId, datasetId, providerId, filePathInS3, e.getMessage());
       throw e;
+    }
+  }
+
+  /**
+   * Checks that the provider sent with an import is the dataset's own provider. A missing provider
+   * id, or 0, is accepted as before.
+   *
+   * @param datasetId the dataset id
+   * @param providerId the provider id sent with the request
+   */
+  private void checkProviderBelongsToDataset(Long datasetId, Long providerId) {
+    if (providerId != null && providerId != 0L
+        && !providerId.equals(datasetService.getDataProviderIdById(datasetId))) {
+      LOG.error("Provider {} does not belong to dataset {}", providerId, datasetId);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+          String.format("Provider %s does not belong to dataset %s", providerId, datasetId));
     }
   }
 
@@ -2566,6 +2606,11 @@ public class DatasetControllerImpl implements DatasetController {
       return new ResponseEntity<>(file, httpHeaders, HttpStatus.OK);
     }
     catch (EEAException | IOException e) {
+      if (e instanceof EEAIllegalArgumentException) {
+        LOG.error("Invalid argument for datasetId {}. Message: {}", datasetId, e.getMessage());
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                EEAErrorMessage.INVALID_ARGUMENT + ": " + e.getMessage());
+      }
       LOG.error("Error downloading attachment from the datasetId {} preparationCode {} and fieldId {}, with message: {}",
               datasetId, preparationCode, idField, e.getMessage());
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, EEAErrorMessage.DOWNLOADING_ATTACHMENT_IN_A_DATAFLOW);
@@ -2739,6 +2784,11 @@ public class DatasetControllerImpl implements DatasetController {
       LOG.info("Successfully updated attachment for dataflowId {} and datasetId {} preparationCode {}", dataflowId, datasetId, preparationCode);
     }
     catch (EEAException | IOException e) {
+      if (e instanceof EEAIllegalArgumentException) {
+        LOG.error("Invalid argument for datasetId {}. Message: {}", datasetId, e.getMessage());
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                EEAErrorMessage.INVALID_ARGUMENT + ": " + e.getMessage());
+      }
       LOG.error("Error updating attachment from the dataflowId {} and datasetId {} preparationCode {}, with message: {}",
               dataflowId, datasetId, preparationCode, e.getMessage());
       throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
@@ -2870,6 +2920,11 @@ public class DatasetControllerImpl implements DatasetController {
       LOG.info("Successfully deleted attachment for dataflowId {}, datasetId {} preparationCode {} and fieldId {}", dataflowId, datasetId, preparationCode, idField);
     }
     catch (EEAException e) {
+      if (e instanceof EEAIllegalArgumentException) {
+        LOG.error("Invalid argument for datasetId {}. Message: {}", datasetId, e.getMessage());
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                EEAErrorMessage.INVALID_ARGUMENT + ": " + e.getMessage());
+      }
       LOG.error("Error deleting attachment from dataflowId {}, datasetId {} preparationCode {} and fieldId {}, with message: {}",
               dataflowId, datasetId, preparationCode, idField, e.getMessage(), e);
       throw new ResponseStatusException(HttpStatus.NOT_FOUND,
@@ -3540,7 +3595,7 @@ public class DatasetControllerImpl implements DatasetController {
    * @return
    */
   @Override
-  @DeleteMapping(value = "/deleteLocksToImportProcess/{datasetId}")
+  @DeleteMapping(value = "/private/deleteLocksToImportProcess/{datasetId}")
   @PreAuthorize("isAuthenticated()")
   @ApiOperation(value = "Deletes the locks related to import", hidden = true)
   public void deleteLocksToImportProcess(@ApiParam(value = "Dataset id from which locks should be removed",
@@ -3845,6 +3900,7 @@ public class DatasetControllerImpl implements DatasetController {
     JobPresignedUrlInfo info;
     JobStatusEnum jobStatus;
     boolean isPreparationDataset = StringUtils.isNotBlank(preparationCode);
+    checkProviderBelongsToDataset(datasetId, providerId);
     try{
       if (isPreparationDataset) {
         info = bigDataDatasetService.generatePreparationImportPreSignedUrl(datasetId, dataflowId, providerId, fileName, preparationCode);
