@@ -3,6 +3,7 @@ package org.eea.dataflow.controller;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -25,9 +26,19 @@ public class AuthenticatedEndpointsTest {
   }
 
   @Test
-  public void schemaInformationEndpointsRequireAuthentication() {
-    assertAuthenticated(DataflowControllerImpl.class, "exportSchemaInformation",
-        "downloadSchemaInformation");
+  public void schemaInformationAndPrivateDataflowEndpointsRequireDataflowRole() {
+    for (String name : new String[] {"exportSchemaInformation", "downloadSchemaInformation",
+        "getPrivateDataflowById"}) {
+      List<Method> methods = Arrays.stream(DataflowControllerImpl.class.getDeclaredMethods())
+          .filter(m -> m.getName().equals(name)).collect(Collectors.toList());
+      assertFalse(name + " not found", methods.isEmpty());
+      for (Method method : methods) {
+        PreAuthorize preAuthorize = method.getAnnotation(PreAuthorize.class);
+        assertNotNull(name + " has no @PreAuthorize", preAuthorize);
+        assertTrue(name + " must check the dataflow role",
+            preAuthorize.value().startsWith("secondLevelAuthorize(#dataflowId,"));
+      }
+    }
   }
 
   private static void assertAuthenticated(Class<?> controller, String... methodNames) {

@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -1783,12 +1784,36 @@ public class DatasetSchemaControllerImplTest {
     UniqueConstraintVO uniqueConstraint = new UniqueConstraintVO();
     List<String> fields = new ArrayList<>();
     fields.add(new ObjectId().toString());
-    uniqueConstraint.setDatasetSchemaId(new ObjectId().toString());
+    String datasetSchemaId = new ObjectId().toString();
+    uniqueConstraint.setDatasetSchemaId(datasetSchemaId);
     uniqueConstraint.setTableSchemaId(new ObjectId().toString());
     uniqueConstraint.setFieldSchemaIds(fields);
     uniqueConstraint.setDataflowId("1");
+    Mockito.when(designDatasetService.getDesignDataSetIdByDataflowId(1L))
+        .thenReturn(designsWithSchema(datasetSchemaId));
     dataSchemaControllerImpl.createUniqueConstraint(uniqueConstraint);
     Mockito.verify(dataschemaService, times(1)).createUniqueConstraint(Mockito.any());
+  }
+
+  /**
+   * Create unique constraint with the schema of another dataflow is refused.
+   */
+  @Test
+  public void createUniqueConstraintSchemaOfOtherDataflowForbiddenTest() {
+    UniqueConstraintVO uniqueConstraint = new UniqueConstraintVO();
+    uniqueConstraint.setDatasetSchemaId(new ObjectId().toString());
+    uniqueConstraint.setTableSchemaId(new ObjectId().toString());
+    uniqueConstraint.setFieldSchemaIds(Collections.singletonList(new ObjectId().toString()));
+    uniqueConstraint.setDataflowId("1");
+    Mockito.when(designDatasetService.getDesignDataSetIdByDataflowId(1L))
+        .thenReturn(designsWithSchema(new ObjectId().toString()));
+    try {
+      dataSchemaControllerImpl.createUniqueConstraint(uniqueConstraint);
+      Assert.fail("ResponseStatusException expected");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(dataschemaService, times(0)).createUniqueConstraint(Mockito.any());
   }
 
 
@@ -1880,8 +1905,35 @@ public class DatasetSchemaControllerImplTest {
    */
   @Test
   public void deleteUniqueConstraintTest() throws EEAException {
-    dataSchemaControllerImpl.deleteUniqueConstraint(new ObjectId().toString(), 1L);
+    String uniqueId = new ObjectId().toString();
+    String datasetSchemaId = new ObjectId().toString();
+    Mockito.when(dataschemaService.getUniqueConstraint(uniqueId))
+        .thenReturn(constraintOfSchema(datasetSchemaId));
+    Mockito.when(designDatasetService.getDesignDataSetIdByDataflowId(1L))
+        .thenReturn(designsWithSchema(datasetSchemaId));
+    dataSchemaControllerImpl.deleteUniqueConstraint(uniqueId, 1L);
     Mockito.verify(dataschemaService, times(1)).deleteUniqueConstraint(Mockito.any());
+  }
+
+  /**
+   * Delete a unique constraint of another dataflow is refused.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void deleteUniqueConstraintOfOtherDataflowForbiddenTest() throws EEAException {
+    String uniqueId = new ObjectId().toString();
+    Mockito.when(dataschemaService.getUniqueConstraint(uniqueId))
+        .thenReturn(constraintOfSchema(new ObjectId().toString()));
+    Mockito.when(designDatasetService.getDesignDataSetIdByDataflowId(1L))
+        .thenReturn(designsWithSchema(new ObjectId().toString()));
+    try {
+      dataSchemaControllerImpl.deleteUniqueConstraint(uniqueId, 1L);
+      Assert.fail("ResponseStatusException expected");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(dataschemaService, times(0)).deleteUniqueConstraint(Mockito.any());
   }
 
   /**
@@ -1891,9 +1943,15 @@ public class DatasetSchemaControllerImplTest {
    */
   @Test(expected = ResponseStatusException.class)
   public void deleteUniqueConstraintErrorTest() throws EEAException {
+    String uniqueId = new ObjectId().toString();
+    String datasetSchemaId = new ObjectId().toString();
+    Mockito.when(dataschemaService.getUniqueConstraint(uniqueId))
+        .thenReturn(constraintOfSchema(datasetSchemaId));
+    Mockito.when(designDatasetService.getDesignDataSetIdByDataflowId(1L))
+        .thenReturn(designsWithSchema(datasetSchemaId));
     doThrow(EEAException.class).when(dataschemaService).deleteUniqueConstraint(Mockito.any());
     try {
-      dataSchemaControllerImpl.deleteUniqueConstraint(new ObjectId().toString(), 1L);
+      dataSchemaControllerImpl.deleteUniqueConstraint(uniqueId, 1L);
     } catch (ResponseStatusException e) {
       assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
       throw e;
@@ -1908,13 +1966,88 @@ public class DatasetSchemaControllerImplTest {
     List<String> fields = new ArrayList<>();
     fields.add(new ObjectId().toString());
     UniqueConstraintVO uniqueConstraint = new UniqueConstraintVO();
-    uniqueConstraint.setDatasetSchemaId(new ObjectId().toString());
+    String datasetSchemaId = new ObjectId().toString();
+    String uniqueId = new ObjectId().toString();
+    uniqueConstraint.setDatasetSchemaId(datasetSchemaId);
     uniqueConstraint.setTableSchemaId(new ObjectId().toString());
-    uniqueConstraint.setUniqueId(new ObjectId().toString());
+    uniqueConstraint.setUniqueId(uniqueId);
     uniqueConstraint.setFieldSchemaIds(fields);
     uniqueConstraint.setDataflowId("1");
+    try {
+      Mockito.when(dataschemaService.getUniqueConstraint(uniqueId))
+          .thenReturn(constraintOfSchema(datasetSchemaId));
+    } catch (EEAException e) {
+      Assert.fail(e.getMessage());
+    }
+    Mockito.when(designDatasetService.getDesignDataSetIdByDataflowId(1L))
+        .thenReturn(designsWithSchema(datasetSchemaId));
     dataSchemaControllerImpl.updateUniqueConstraint(uniqueConstraint);
     Mockito.verify(dataschemaService, times(1)).updateUniqueConstraint(Mockito.any());
+  }
+
+  /**
+   * Update a unique constraint that belongs to another schema is refused.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void updateUniqueConstraintOfOtherSchemaForbiddenTest() throws EEAException {
+    String datasetSchemaId = new ObjectId().toString();
+    String uniqueId = new ObjectId().toString();
+    UniqueConstraintVO uniqueConstraint = new UniqueConstraintVO();
+    uniqueConstraint.setDatasetSchemaId(datasetSchemaId);
+    uniqueConstraint.setTableSchemaId(new ObjectId().toString());
+    uniqueConstraint.setUniqueId(uniqueId);
+    uniqueConstraint.setFieldSchemaIds(Collections.singletonList(new ObjectId().toString()));
+    uniqueConstraint.setDataflowId("1");
+    String otherDataflowSchemaId = new ObjectId().toString();
+    Mockito.when(dataschemaService.getUniqueConstraint(uniqueId))
+        .thenReturn(constraintOfSchema(otherDataflowSchemaId));
+    Mockito.when(designDatasetService.getDesignDataSetIdByDataflowId(1L))
+        .thenReturn(designsWithSchema(datasetSchemaId));
+    try {
+      dataSchemaControllerImpl.updateUniqueConstraint(uniqueConstraint);
+      Assert.fail("ResponseStatusException expected");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(dataschemaService, times(0)).updateUniqueConstraint(Mockito.any());
+  }
+
+  /**
+   * Design datasets list with one design dataset of the given schema.
+   *
+   * @param datasetSchemaId the dataset schema id
+   * @return the list
+   */
+  private List<DesignDatasetVO> designsWithSchema(String datasetSchemaId) {
+    DesignDatasetVO design = new DesignDatasetVO();
+    design.setDatasetSchema(datasetSchemaId);
+    return Collections.singletonList(design);
+  }
+
+  /**
+   * Unique constraint stored in the given schema.
+   *
+   * @param datasetSchemaId the dataset schema id
+   * @return the unique constraint VO
+   */
+  private UniqueConstraintVO constraintOfSchema(String datasetSchemaId) {
+    UniqueConstraintVO stored = new UniqueConstraintVO();
+    stored.setDatasetSchemaId(datasetSchemaId);
+    return stored;
+  }
+
+  /**
+   * Stubs the schema of dataset 1 and returns it.
+   *
+   * @return the dataset schema id of dataset 1
+   * @throws EEAException the EEA exception
+   */
+  private String schemaOfDataset1() throws EEAException {
+    String datasetSchemaId = new ObjectId().toString();
+    Mockito.when(dataschemaService.getDatasetSchemaId(1L)).thenReturn(datasetSchemaId);
+    return datasetSchemaId;
   }
 
   /**
@@ -2275,7 +2408,7 @@ public class DatasetSchemaControllerImplTest {
 
   @Test
   public void testExportFieldSchemas() throws EEAException, IOException {
-    dataSchemaControllerImpl.exportFieldSchemas(new ObjectId().toString(), 1L,
+    dataSchemaControllerImpl.exportFieldSchemas(schemaOfDataset1(), 1L,
         new ObjectId().toString());
     Mockito.verify(dataschemaService, times(1)).exportFieldsSchema(Mockito.any(), Mockito.any(),
         Mockito.any());
@@ -2289,7 +2422,7 @@ public class DatasetSchemaControllerImplTest {
    */
   @Test
   public void exportFieldSchemasLegacyTest() throws EEAException, IOException {
-    dataSchemaControllerImpl.exportFieldSchemasLegacy(new ObjectId().toString(), 1L,
+    dataSchemaControllerImpl.exportFieldSchemasLegacy(schemaOfDataset1(), 1L,
         new ObjectId().toString());
     Mockito.verify(dataschemaService, times(1)).exportFieldsSchema(Mockito.any(), Mockito.any(),
         Mockito.any());
@@ -2302,7 +2435,7 @@ public class DatasetSchemaControllerImplTest {
       doThrow(new EEAException("error")).when(dataschemaService).exportFieldsSchema(Mockito.any(),
           Mockito.any(), Mockito.any());
 
-      dataSchemaControllerImpl.exportFieldSchemas(new ObjectId().toString(), 1L,
+      dataSchemaControllerImpl.exportFieldSchemas(schemaOfDataset1(), 1L,
           new ObjectId().toString());
 
     } catch (EEAException e) {
@@ -2333,7 +2466,7 @@ public class DatasetSchemaControllerImplTest {
     MultipartFile multipartFile = new MockMultipartFile("file", "file.zip",
         "application/x-zip-compressed", baos.toByteArray());
 
-    dataSchemaControllerImpl.importFieldSchemas(new ObjectId().toString(), 1L,
+    dataSchemaControllerImpl.importFieldSchemas(schemaOfDataset1(), 1L,
         new ObjectId().toString(), multipartFile, true);
     Mockito.verify(dataschemaService, times(1)).importFieldsSchema(Mockito.any(), Mockito.any(),
         Mockito.any(), Mockito.any(), Mockito.anyBoolean());
@@ -2360,7 +2493,7 @@ public class DatasetSchemaControllerImplTest {
     MultipartFile multipartFile = Mockito.mock(MultipartFile.class);
     Mockito.when(multipartFile.getInputStream()).thenThrow(IOException.class);
     try {
-      dataSchemaControllerImpl.importFieldSchemas(new ObjectId().toString(), 1L,
+      dataSchemaControllerImpl.importFieldSchemas(schemaOfDataset1(), 1L,
           new ObjectId().toString(), multipartFile, true);
     } catch (ResponseStatusException e) {
       assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
@@ -2397,10 +2530,53 @@ public class DatasetSchemaControllerImplTest {
     MultipartFile multipartFile = new MockMultipartFile("file", "file.zip",
         "application/x-zip-compressed", baos.toByteArray());
 
-    dataSchemaControllerImpl.importFieldSchemasLegacy(new ObjectId().toString(), 1L,
+    dataSchemaControllerImpl.importFieldSchemasLegacy(schemaOfDataset1(), 1L,
         new ObjectId().toString(), multipartFile, true);
     Mockito.verify(dataschemaService, times(1)).importFieldsSchema(Mockito.any(), Mockito.any(),
         Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+  }
+
+  /**
+   * Export field schemas with a schema that is not the schema of the dataset is forbidden.
+   *
+   * @throws EEAException the EEA exception
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void exportFieldSchemasOtherSchemaForbiddenTest() throws EEAException, IOException {
+    schemaOfDataset1();
+    try {
+      dataSchemaControllerImpl.exportFieldSchemas(new ObjectId().toString(), 1L,
+          new ObjectId().toString());
+      Assert.fail("Expected 403");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(dataschemaService, Mockito.never()).exportFieldsSchema(Mockito.any(),
+        Mockito.any(), Mockito.any());
+  }
+
+  /**
+   * Import field schemas with a schema that is not the schema of the dataset is forbidden.
+   *
+   * @throws EEAException the EEA exception
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void importFieldSchemasOtherSchemaForbiddenTest() throws EEAException, IOException {
+    schemaOfDataset1();
+    MultipartFile multipartFile = new MockMultipartFile("file", "file.zip",
+        "application/x-zip-compressed", new byte[0]);
+    try {
+      dataSchemaControllerImpl.importFieldSchemas(new ObjectId().toString(), 1L,
+          new ObjectId().toString(), multipartFile, true);
+      Assert.fail("Expected 403");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(dataschemaService, Mockito.never()).importFieldsSchema(Mockito.any(),
+        Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+    Mockito.verifyNoInteractions(notificationControllerZuul);
   }
 
 

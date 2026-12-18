@@ -280,6 +280,7 @@ public class DatasetSnapshotControllerImpl implements DatasetSnapshotController 
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
               EEAErrorMessage.DATASET_INCORRECT_ID);
     }
+    checkSnapshotOfDataset(datasetId, idSnapshot);
     try {
       LOG.info("Removing snapshot with id {} for datasetId {}", idSnapshot, datasetId);
       datasetSnapshotService.removeSnapshot(datasetId, idSnapshot);
@@ -335,6 +336,17 @@ public class DatasetSnapshotControllerImpl implements DatasetSnapshotController 
                   name = "datasetId") @PathVariable("idDataset") Long datasetId,
           @ApiParam(type = "Long", value = "snapshot Id",
                   example = "0") @PathVariable("idSnapshot") Long idSnapshot) {
+
+    try {
+      checkSnapshotOfDataset(datasetId, idSnapshot);
+    } catch (ResponseStatusException e) {
+      // The restore lock of this request was already created by the lock aspect: release it
+      Map<String, Object> restoreLock = new HashMap<>();
+      restoreLock.put(LiteralConstants.SIGNATURE, LockSignature.RESTORE_SNAPSHOT.getValue());
+      restoreLock.put(LiteralConstants.DATASETID, datasetId);
+      lockService.removeLockByCriteria(restoreLock);
+      throw e;
+    }
 
     UserNotificationContentVO userNotificationContentVO = new UserNotificationContentVO();
     userNotificationContentVO.setDatasetId(datasetId);
@@ -1248,6 +1260,30 @@ public class DatasetSnapshotControllerImpl implements DatasetSnapshotController 
   @PutMapping("/private/rollBackSnapshotRecord/{jobId}")
   public void rollBackSnapshotRecord(@PathVariable Long jobId, @RequestParam("dataflowId") Long dataflowId, @RequestParam("providerId") Long providerId) {
     resolveSnapshotTable.rollBackSnapshotTableValues(jobId, dataflowId, providerId);
+  }
+
+  /**
+   * Checks that the snapshot belongs to the dataset of the request, so that a role on one dataset
+   * cannot be used to restore or delete the snapshot of another dataset. A missing dataset id is
+   * left to the existing check (400).
+   *
+   * @param datasetId the dataset id
+   * @param idSnapshot the snapshot id
+   */
+  private void checkSnapshotOfDataset(Long datasetId, Long idSnapshot) {
+    if (datasetId == null) {
+      return;
+    }
+    SnapshotVO snapshot;
+    try {
+      snapshot = datasetSnapshotService.getById(idSnapshot);
+    } catch (EEAException e) {
+      snapshot = null;
+    }
+    if (snapshot == null || !datasetId.equals(snapshot.getDatasetId())) {
+      LOG.error("Snapshot {} is not a snapshot of dataset {}", idSnapshot, datasetId);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, EEAErrorMessage.FORBIDDEN);
+    }
   }
 
 }

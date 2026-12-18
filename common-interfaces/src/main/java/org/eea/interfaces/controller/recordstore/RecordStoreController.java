@@ -66,7 +66,7 @@ public interface RecordStoreController {
    * @param dateRelease the date release
    * @param prefillingReference the prefilling reference
    */
-  @PostMapping(value = "/dataset/{datasetId}/snapshot/create")
+  @PostMapping(value = "/private/dataset/{datasetId}/snapshot/create")
   void createSnapshotData(@PathVariable("datasetId") Long datasetId,
       @RequestParam(value = "idSnapshot", required = true) Long idSnapshot,
       @RequestParam(value = "idPartitionDataset", required = true) Long idPartitionDataset,
@@ -88,7 +88,7 @@ public interface RecordStoreController {
    * @param deleteData the delete data
    * @param prefillingReference the prefilling reference
    */
-  @PostMapping(value = "/dataset/{datasetId}/snapshot/restore")
+  @PostMapping(value = "/private/dataset/{datasetId}/snapshot/restore")
   void restoreSnapshotData(@PathVariable("datasetId") Long datasetId,
       @RequestParam(value = "idSnapshot", required = true) Long idSnapshot,
       @RequestParam(value = "partitionId", required = true) Long partitionId,

@@ -23,6 +23,7 @@ import org.eea.dataset.persistence.schemas.domain.pkcatalogue.PkCatalogueSchema;
 import org.eea.dataset.persistence.schemas.repository.PkCatalogueRepository;
 import org.eea.dataset.persistence.schemas.repository.SchemasRepository;
 import org.eea.dataset.service.*;
+import org.eea.dataset.service.file.BoundedZipInputStream;
 import org.eea.dataset.service.file.FileCommonUtils;
 import org.eea.dataset.service.file.ZipUtils;
 import org.eea.dataset.service.helper.FileTreatmentHelper;
@@ -114,6 +115,18 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
 
     @Value("${importPath}")
     private String importPath;
+
+    /** The max number of entries in an imported ZIP file. */
+    @Value("${dataset.import.zip.max-entries:100000}")
+    private int zipMaxEntries = 100000;
+
+    /** The max unzipped size of one file in an imported ZIP file (5 GB). */
+    @Value("${dataset.import.zip.max-entry-bytes:5368709120}")
+    private long zipMaxEntryBytes = 5368709120L;
+
+    /** The max unzipped size of an imported ZIP file (5 GB). */
+    @Value("${dataset.import.zip.max-total-bytes:5368709120}")
+    private long zipMaxTotalBytes = 5368709120L;
 
     /**  The path export DL */
     @Value("${exportDLPath}")
@@ -537,6 +550,16 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
 
     }
 
+    /**
+     * Opens an imported ZIP file with limits on its entries and unzipped size (VG-050).
+     *
+     * @param input the zipped input
+     * @return the zip input stream
+     */
+    private ZipInputStream newBoundedZipInputStream(InputStream input) {
+        return new BoundedZipInputStream(input, zipMaxEntries, zipMaxEntryBytes, zipMaxTotalBytes);
+    }
+
     private List<File> storeImportFiles(ImportFileInDremioInfo importFileInDremioInfo, IntegrationVO integrationVO, String multipartFileMimeType, HelperMultipartFileMapper helperMultipartFileMapper) throws Exception {
         List<File> files = new ArrayList<>();
 
@@ -549,7 +572,7 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
 
         if(integrationVO == null && multipartFileMimeType.equalsIgnoreCase("zip")) {
             //store zip file
-            File storedMultipartFile = new File(saveLocationPath + "/" + importFileInDremioInfo.getFileName());
+            File storedMultipartFile = new File(saveLocationPath + "/" + FilenameUtils.getName(importFileInDremioInfo.getFileName()));
             try (InputStream in = helperMultipartFileMapper.getInputStream();
                  OutputStream os = new FileOutputStream(storedMultipartFile)) {
                 IOUtils.copyLarge(in, os);
@@ -566,7 +589,7 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
         try (InputStream input = helperMultipartFileMapper.getInputStream()) {
 
             if (integrationVO == null && multipartFileMimeType.equalsIgnoreCase("zip")) {
-                try (ZipInputStream zip = new ZipInputStream(input)) {
+                try (ZipInputStream zip = newBoundedZipInputStream(input)) {
                     ZipEntry entry = zip.getNextEntry();
                     while (null != entry) {
                         String entryName = entry.getName();
@@ -592,13 +615,14 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
                             LOG.info("Stored file {}. {}", file.getPath(), importFileInDremioInfo);
                         } catch (Exception e) {
                             LOG.error("Unexpected error! Error in copyLarge for saveLocationPath {}. {} Message: {}", saveLocationPath, importFileInDremioInfo, e.getMessage());
+                            FileUtils.deleteQuietly(file);
                             throw e;
                         }
+                        files.add(file);
                         if (entry != null){
                             zip.closeEntry();
                         }
                         entry = zip.getNextEntry();
-                        files.add(file);
 
                     }
                     if (entry != null){
@@ -606,10 +630,12 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
                     }
                 } catch (Exception e) {
                     LOG.error("Unexpected error! Error in storeImportFiles {}. Message: {}", importFileInDremioInfo, e.getMessage());
+                    // the import fails, so do not leave the files unzipped so far on the import disk
+                    files.forEach(FileUtils::deleteQuietly);
                     throw e;
                 }
             } else {
-                File file = new File(folder, helperMultipartFileMapper.getOriginalFilename());
+                File file = new File(folder, FilenameUtils.getName(helperMultipartFileMapper.getOriginalFilename()));
 
                 // Store the file in the persistence volume
                 try (FileOutputStream output = new FileOutputStream(file)) {
@@ -659,7 +685,7 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
         try (InputStream input = new FileInputStream(fileFromS3)) {
 
             if (integrationVO == null && fileMimeType.equalsIgnoreCase("zip")) {
-                try (ZipInputStream zip = new ZipInputStream(input)) {
+                try (ZipInputStream zip = newBoundedZipInputStream(input)) {
                     ZipEntry entry = zip.getNextEntry();
                     while (null != entry) {
                         String entryName = entry.getName();
@@ -685,14 +711,15 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
                             LOG.info("Stored file {}. {}", file.getPath(), importFileInDremioInfo);
                         } catch (Exception e) {
                             LOG.error("Unexpected error! Error in copyLarge for saveLocationPath {}. {} Message: {}", saveLocationPath, importFileInDremioInfo, e.getMessage());
+                            FileUtils.deleteQuietly(file);
                             throw e;
                         }
+                        files.add(file);
 
                         if (entry != null){
                             zip.closeEntry();
                         }
                         entry = zip.getNextEntry();
-                        files.add(file);
 
                     }
                     if (entry != null){
@@ -700,6 +727,8 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
                     }
                 } catch (Exception e) {
                     LOG.error("Unexpected error! Error in storeImportFiles {}. Message: {}", importFileInDremioInfo, e.getMessage());
+                    // the import fails, so do not leave the files unzipped so far on the import disk
+                    files.forEach(FileUtils::deleteQuietly);
                     throw e;
                 }
             } else {
@@ -3245,8 +3274,9 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
         }
 
         List<File> files = new ArrayList<>();
+        // the ETL import folder is deleted by the caller, also when a ZIP limit is exceeded
         try (InputStream input = new FileInputStream(s3File);
-             ZipInputStream zip = new ZipInputStream(input)) {
+             ZipInputStream zip = newBoundedZipInputStream(input)) {
 
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {

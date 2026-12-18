@@ -485,7 +485,16 @@ public class UserRoleServiceImpl implements UserRoleService {
   @Override
   public File downloadUsersByCountry(Long dataflowId, String fileName)
       throws ResponseStatusException {
-    String folderName = fileName.replace(".csv", "");
+    // only the two files the export writes for this dataflow can be downloaded
+    String csvExtension = "." + FileTypeEnum.CSV.getValue();
+    String usersByCountryFile = "dataflow-" + dataflowId + "-UsersByCountry" + csvExtension;
+    String usersListFile = "dataflow-" + dataflowId + "-UsersList" + csvExtension;
+    if (!usersByCountryFile.equals(fileName) && !usersListFile.equals(fileName)) {
+      LOG_ERROR.error(String.format(DOWNLOAD_USERS_BY_COUNTRY_EXCEPTION, dataflowId, fileName));
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+          String.format(DOWNLOAD_USERS_BY_COUNTRY_EXCEPTION, dataflowId, fileName));
+    }
+    String folderName = fileName.replace(csvExtension, "");
     File file = new File(new File(pathPublicFile, folderName), fileName);
     if (!file.exists()) {
       LOG_ERROR.error(String.format(DOWNLOAD_USERS_BY_COUNTRY_EXCEPTION, dataflowId, fileName));

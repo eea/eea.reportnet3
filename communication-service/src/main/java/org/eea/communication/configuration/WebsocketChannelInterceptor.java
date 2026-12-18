@@ -1,5 +1,6 @@
 package org.eea.communication.configuration;
 
+import java.util.Set;
 import org.eea.security.jwt.utils.JwtTokenProvider;
 import org.keycloak.common.VerificationException;
 import org.slf4j.Logger;
@@ -15,12 +16,20 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 
 /**
  * The Class CustomChannelInterceptor.
  */
 @Component
 public class WebsocketChannelInterceptor implements ChannelInterceptor {
+
+  /**
+   * Destinations a logged-in client may subscribe to: the user's own notification queues, as
+   * subscribed by the frontend (useSocket.js).
+   */
+  private static final Set<String> ALLOWED_SUBSCRIPTIONS =
+      Set.of("/user/queue/notifications", "/user/queue/systemnotifications");
 
   /**
    * The client outbound channel.
@@ -57,7 +66,12 @@ public class WebsocketChannelInterceptor implements ChannelInterceptor {
 
     if (isLogged(accessor)) {
       //logMessage(accessor);
-      return message;
+      if (isAllowed(accessor)) {
+        return message;
+      }
+      logger.warn("Refused STOMP {} to destination {} for user {}", accessor.getCommand(),
+          accessor.getDestination(), accessor.getUser().getName());
+      return null;
     }
 
     if (StompCommand.CONNECT.equals(accessor.getCommand())) {
@@ -79,7 +93,26 @@ public class WebsocketChannelInterceptor implements ChannelInterceptor {
    * @return true, if is logged
    */
   private boolean isLogged(StompHeaderAccessor accessor) {
-    return accessor.getUser() != null;
+    return accessor.getUser() != null && StringUtils.hasText(accessor.getUser().getName());
+  }
+
+  /**
+   * Checks if a frame of a logged-in client is allowed: clients may not send messages, and may
+   * only subscribe to the allowed destinations.
+   *
+   * @param accessor the accessor
+   *
+   * @return true, if is allowed
+   */
+  private boolean isAllowed(StompHeaderAccessor accessor) {
+    if (StompCommand.SEND.equals(accessor.getCommand())) {
+      return false;
+    }
+    if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+      String destination = accessor.getDestination();
+      return destination != null && ALLOWED_SUBSCRIPTIONS.contains(destination);
+    }
+    return true;
   }
 
   /**
@@ -103,8 +136,13 @@ public class WebsocketChannelInterceptor implements ChannelInterceptor {
    */
   private boolean doLogin(StompHeaderAccessor accessor) {
     try {
-      accessor.setUser(new StompPrincipal(jwtTokenProvider
-          .retrieveToken(accessor.getFirstNativeHeader("token")).getPreferredUsername()));
+      String username = jwtTokenProvider.retrieveToken(accessor.getFirstNativeHeader("token"))
+          .getPreferredUsername();
+      if (!StringUtils.hasText(username)) {
+        sendErrorCommand(accessor.getSessionId(), "Token validation failed");
+        return false;
+      }
+      accessor.setUser(new StompPrincipal(username));
     } catch (VerificationException e) {
       logger.error("Security token not valid; {}", e.getMessage());
       sendErrorCommand(accessor.getSessionId(), "Token validation failed");

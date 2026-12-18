@@ -25,6 +25,10 @@ const parseText = (rawText = '', param = {}, removeUnknownPlaceholders) => {
   return text;
 };
 
+const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+const escapeHtml = value => (isNil(value) ? value : String(value).replace(/[&<>"']/g, char => HTML_ESCAPE_MAP[char]));
+
 const ellipsis = (rawText = '', limit) => {
   if (isNil(rawText)) {
     return '';
@@ -75,6 +79,7 @@ const splitByChar = (str, char = ',') => {
 export const TextUtils = {
   areEquals,
   ellipsis,
+  escapeHtml,
   parseText,
   reduceString,
   removeCommaSeparatedWhiteSpaces,

@@ -179,7 +179,7 @@ public class DataflowWebLinkControllerImpl implements DataFlowWebLinkController 
 
     try {
       LOG.info("Removing web link for dataflowId {}", dataflowId);
-      dataflowWebLinkService.removeWebLink(idLink);
+      dataflowWebLinkService.removeWebLink(idLink, dataflowId);
       LOG.info("Successfully removed web link for dataflowId {}", dataflowId);
     } catch (EntityNotFoundException e) {
       LOG.error("Error when removing link for dataflowId {}. Message: {} ", dataflowId, HttpStatus.NOT_FOUND.getReasonPhrase(), e);
@@ -241,7 +241,7 @@ public class DataflowWebLinkControllerImpl implements DataFlowWebLinkController 
           example = "0") @PathVariable(value = "dataflowId") Long dataflowId) {
     try {
       LOG.info("Updating web link for dataflowId {}", dataflowId);
-      dataflowWebLinkService.updateWebLink(weblinkVO);
+      dataflowWebLinkService.updateWebLink(weblinkVO, dataflowId);
       LOG.info("Successfully updated web link for dataflowId {}", dataflowId);
     } catch (EntityNotFoundException e) {
       LOG.error("Error when updating link for dataflowId {}. Message: {} ", dataflowId, HttpStatus.NOT_FOUND.getReasonPhrase(), e);

@@ -282,7 +282,7 @@ public class DataflowWebLinkControllerImplTest {
   @Test(expected = ResponseStatusException.class)
   public void removeLinkthrowsNotFound() throws EEAException {
     doThrow(new EntityNotFoundException()).when(dataflowWebLinkService)
-        .removeWebLink(Mockito.any());
+        .removeWebLink(Mockito.any(), Mockito.any());
     try {
       dataflowWebLinkControllerImpl.removeLink(0L, 0L);
     } catch (ResponseStatusException e) {
@@ -299,7 +299,7 @@ public class DataflowWebLinkControllerImplTest {
   @Test(expected = ResponseStatusException.class)
   public void removeLinkthrowsForbidden() throws EEAException {
     doThrow(new ResourceNoFoundException()).when(dataflowWebLinkService)
-        .removeWebLink(Mockito.any());
+        .removeWebLink(Mockito.any(), Mockito.any());
     try {
       dataflowWebLinkControllerImpl.removeLink(0L, 0L);
     } catch (ResponseStatusException e) {
@@ -316,7 +316,7 @@ public class DataflowWebLinkControllerImplTest {
    */
   @Test(expected = ResponseStatusException.class)
   public void removeLinkthrowsInternalError() throws EEAException {
-    doThrow(new EEAException()).when(dataflowWebLinkService).removeWebLink(Mockito.anyLong());
+    doThrow(new EEAException()).when(dataflowWebLinkService).removeWebLink(Mockito.anyLong(), Mockito.any());
     try {
       dataflowWebLinkControllerImpl.removeLink(0L, 0L);
     } catch (ResponseStatusException e) {
@@ -334,7 +334,7 @@ public class DataflowWebLinkControllerImplTest {
   @Test
   public void removeLinkTest() throws EEAException {
     dataflowWebLinkControllerImpl.removeLink(0L, 0L);
-    Mockito.verify(dataflowWebLinkService, times(1)).removeWebLink(Mockito.anyLong());
+    Mockito.verify(dataflowWebLinkService, times(1)).removeWebLink(Mockito.anyLong(), Mockito.any());
   }
 
   /**
@@ -345,7 +345,7 @@ public class DataflowWebLinkControllerImplTest {
   @Test
   public void removeLinkLegacyTest() throws EEAException {
     dataflowWebLinkControllerImpl.removeLinkLegacy(0L, 0L);
-    Mockito.verify(dataflowWebLinkService, times(1)).removeWebLink(Mockito.anyLong());
+    Mockito.verify(dataflowWebLinkService, times(1)).removeWebLink(Mockito.anyLong(), Mockito.any());
   }
 
 
@@ -357,9 +357,9 @@ public class DataflowWebLinkControllerImplTest {
    */
   @Test(expected = ResponseStatusException.class)
   public void updateLinkThrowsEEAException() throws EEAException {
-    doThrow(EEAException.class).when(dataflowWebLinkService).updateWebLink(Mockito.any());
+    doThrow(EEAException.class).when(dataflowWebLinkService).updateWebLink(Mockito.any(), Mockito.any());
     try {
-      dataflowWebLinkControllerImpl.updateLink(weblinkVO, Mockito.anyLong());
+      dataflowWebLinkControllerImpl.updateLink(weblinkVO, 1L);
     } catch (ResponseStatusException e) {
       assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, e.getStatus());
       throw e;
@@ -373,9 +373,9 @@ public class DataflowWebLinkControllerImplTest {
    */
   @Test(expected = ResponseStatusException.class)
   public void updateLinkBadRequestException() throws EEAException {
-    doThrow(WrongDataExceptions.class).when(dataflowWebLinkService).updateWebLink(Mockito.any());
+    doThrow(WrongDataExceptions.class).when(dataflowWebLinkService).updateWebLink(Mockito.any(), Mockito.any());
     try {
-      dataflowWebLinkControllerImpl.updateLink(weblinkVO, Mockito.anyLong());
+      dataflowWebLinkControllerImpl.updateLink(weblinkVO, 1L);
     } catch (ResponseStatusException e) {
       assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
       throw e;
@@ -390,7 +390,7 @@ public class DataflowWebLinkControllerImplTest {
   @Test(expected = ResponseStatusException.class)
   public void updateLinkForbiddenException() throws EEAException {
     doThrow(ResourceNoFoundException.class).when(dataflowWebLinkService)
-        .updateWebLink(Mockito.any());
+        .updateWebLink(Mockito.any(), Mockito.any());
     try {
       dataflowWebLinkControllerImpl.updateLink(weblinkVO, 1L);
     } catch (ResponseStatusException e) {
@@ -407,7 +407,7 @@ public class DataflowWebLinkControllerImplTest {
   @Test(expected = ResponseStatusException.class)
   public void updateLinkNotFoundException() throws EEAException {
     doThrow(EntityNotFoundException.class).when(dataflowWebLinkService)
-        .updateWebLink(Mockito.any());
+        .updateWebLink(Mockito.any(), Mockito.any());
     try {
       dataflowWebLinkControllerImpl.updateLink(weblinkVO, 1L);
     } catch (ResponseStatusException e) {
@@ -425,7 +425,7 @@ public class DataflowWebLinkControllerImplTest {
   public void updateLinkTest() throws EEAException {
     dataflowWebLinkControllerImpl.updateLink(weblinkVO, 1L);
 
-    Mockito.verify(dataflowWebLinkService, times(1)).updateWebLink(weblinkVO);
+    Mockito.verify(dataflowWebLinkService, times(1)).updateWebLink(Mockito.eq(weblinkVO), Mockito.any());
   }
 
 
@@ -438,7 +438,7 @@ public class DataflowWebLinkControllerImplTest {
   public void updateLinkLegacyTest() throws EEAException {
     dataflowWebLinkControllerImpl.updateLinkLegacy(weblinkVO, 1L);
 
-    Mockito.verify(dataflowWebLinkService, times(1)).updateWebLink(weblinkVO);
+    Mockito.verify(dataflowWebLinkService, times(1)).updateWebLink(Mockito.eq(weblinkVO), Mockito.any());
   }
 
   /**
@@ -488,7 +488,7 @@ public class DataflowWebLinkControllerImplTest {
   public void updateLinkEEAExceptionTest() throws EEAException {
     try {
       Mockito.doThrow(new EEAException(EEAErrorMessage.WEBLINK_ALREADY_EXIST))
-          .when(dataflowWebLinkService).updateWebLink(Mockito.any());
+          .when(dataflowWebLinkService).updateWebLink(Mockito.any(), Mockito.any());
       dataflowWebLinkControllerImpl.updateLink(weblinkVO, 1L);
     } catch (ResponseStatusException e) {
       assertNotNull(e);

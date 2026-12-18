@@ -38,6 +38,7 @@ import org.eea.kafka.utils.KafkaSenderUtils;
 import org.eea.multitenancy.TenantResolver;
 import org.eea.thread.ThreadPropertiesManager;
 import org.eea.utils.LiteralConstants;
+import org.eea.utils.UtilityClass;
 import org.eea.validation.exception.EEAInvalidSQLException;
 import org.eea.validation.persistence.data.domain.*;
 import org.eea.validation.persistence.data.metabase.domain.Task;
@@ -1085,19 +1086,19 @@ public class ValidationServiceImpl implements ValidationService {
     String ruleName = "";
     String ruleDescription = "";
     if (ruleVO.getShortCode()!=null) {
-      ruleName = ruleVO.getRuleName().startsWith("=") ? " " + ruleVO.getRuleName() : ruleVO.getRuleName();
-      ruleDescription = ruleVO.getDescription().startsWith("=") ? " " + ruleVO.getDescription() : ruleVO.getDescription();
+      ruleName = UtilityClass.neutraliseCsvFormula(ruleVO.getRuleName());
+      ruleDescription = UtilityClass.neutraliseCsvFormula(ruleVO.getDescription());
     }
     // Sets all the data which is later going to be written into the CSV
 
     fieldsToWrite[0] = error.getTypeEntity().toString();
     fieldsToWrite[1] = error.getNameTableSchema();
     fieldsToWrite[2] = error.getNameFieldSchema();
-    fieldsToWrite[3] = error.getShortCode().startsWith("=") ? " " + error.getShortCode() : error.getShortCode();
+    fieldsToWrite[3] = UtilityClass.neutraliseCsvFormula(error.getShortCode());
     fieldsToWrite[4] = ruleName;
     fieldsToWrite[5] = ruleDescription;
     fieldsToWrite[6] = error.getLevelError().toString();
-    fieldsToWrite[7] = error.getMessage().startsWith("=") ? " " + error.getMessage() : error.getMessage();
+    fieldsToWrite[7] = UtilityClass.neutraliseCsvFormula(error.getMessage());
     fieldsToWrite[8] = error.getNumberOfRecords();
 
     return fieldsToWrite;

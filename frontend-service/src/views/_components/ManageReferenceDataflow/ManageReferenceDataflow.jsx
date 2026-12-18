@@ -403,7 +403,7 @@ export const ManageReferenceDataflow = ({
           <p
             dangerouslySetInnerHTML={{
               __html: TextUtils.parseText(resourcesContext.messages['deleteDataflowConfirm'], {
-                dataflowName: metadata.name
+                dataflowName: TextUtils.escapeHtml(metadata.name)
               })
             }}></p>
           <InputText
@@ -432,7 +432,7 @@ export const ManageReferenceDataflow = ({
           <p
             dangerouslySetInnerHTML={{
               __html: TextUtils.parseText(resourcesContext.messages['markDeletedDataflowConfirm'], {
-                dataflowName: metadata.name
+                dataflowName: TextUtils.escapeHtml(metadata.name)
               })
             }}></p>
           <InputText
@@ -462,7 +462,7 @@ export const ManageReferenceDataflow = ({
           <p
             dangerouslySetInnerHTML={{
               __html: TextUtils.parseText(resourcesContext.messages['markDeletedDataflowConfirm'], {
-                dataflowName: metadata.name
+                dataflowName: TextUtils.escapeHtml(metadata.name)
               })
             }}></p>
           <InputText

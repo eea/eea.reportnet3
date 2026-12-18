@@ -48,6 +48,7 @@ import org.eea.interfaces.vo.ums.UserRepresentationVO;
 import org.eea.kafka.domain.EventType;
 import org.eea.kafka.domain.NotificationVO;
 import org.eea.kafka.utils.KafkaSenderUtils;
+import org.eea.utils.UtilityClass;
 import org.eea.validation.mapper.*;
 import org.eea.validation.persistence.repository.*;
 import org.eea.validation.persistence.schemas.*;
@@ -64,7 +65,7 @@ import org.eea.validation.service.SqlRulesService;
 import org.eea.validation.util.AutomaticRules;
 import org.eea.validation.util.KieBaseManager;
 import org.eea.validation.util.SQLCountryCompanyOrganizationCodeUtils;
-import org.eea.validation.util.drools.compose.ConditionsDrools;
+import org.eea.validation.util.DroolsRuleTemplateUtils;
 import org.eea.validation.util.drools.compose.SchemasDrools;
 import org.eea.validation.util.drools.compose.TypeValidation;
 import org.json.simple.parser.ParseException;
@@ -93,6 +94,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -1912,18 +1917,31 @@ public class RulesServiceImpl implements RulesService {
   @Override
   public File downloadQCCSV(Long datasetId, String fileName)
           throws IOException, ResponseStatusException {
-
+    
     String folderName = "dataset-" + datasetId + "-QCS";
-    // we compound the route and create the file
-    File file = new File(new File(pathPublicFile, folderName), fileName);
-    if (!file.exists()) {
-
+    // CWE-22: fileName comes from the request and the controller deletes the returned file, so only
+    // regular files really located inside the dataset's export folder may be returned.
+    // toRealPath() resolves "..", symbolic links and NTFS junctions against the file system,
+    // so a link inside the folder cannot point outside it.
+    Path realFile;
+    try {
+      Path exportDirectory = Paths.get(pathPublicFile, folderName).toRealPath();
+      realFile = exportDirectory.resolve(fileName).normalize().toRealPath();
+      if (!realFile.startsWith(exportDirectory) || !Files.isRegularFile(realFile)) {
+        realFile = null;
+      }
+    } catch (IOException | InvalidPathException e) {
+      // missing folder/file, or a fileName the OS cannot represent (e.g. ".. /x" on Windows, NUL)
+      realFile = null;
+    }
+    
+    if (realFile == null) {
       LOG.error(String.format(DOWNLOAD_QC_EXCEPTION, datasetId, fileName));
       throw new ResponseStatusException(HttpStatus.NOT_FOUND,
               String.format(DOWNLOAD_QC_EXCEPTION, datasetId, fileName));
     }
-
-    return file;
+    
+    return realFile.toFile();
   }
 
   /**
@@ -2151,21 +2169,14 @@ public class RulesServiceImpl implements RulesService {
       fieldsToWrite[1] =
               fieldNames.containsKey(rule.getReferenceId()) ? fieldNames.get(rule.getReferenceId())
                       : ""; // Field Name
-      fieldsToWrite[2] =
-              rule.getShortCode().startsWith("=") ? " " + rule.getShortCode() : rule.getShortCode();
-      fieldsToWrite[3] =
-              rule.getRuleName().startsWith("=") ? " " + rule.getRuleName() : rule.getRuleName();
-      fieldsToWrite[4] = rule.getDescription().startsWith("=") ? " " + rule.getDescription()
-              : rule.getDescription();
-      fieldsToWrite[5] =
-              rule.getThenCondition().get(0).startsWith("=") ? " " + rule.getThenCondition().get(0)
-                      : rule.getThenCondition().get(0); // Message
+      fieldsToWrite[2] = UtilityClass.neutraliseCsvFormula(rule.getShortCode());
+      fieldsToWrite[3] = UtilityClass.neutraliseCsvFormula(rule.getRuleName());
+      fieldsToWrite[4] = UtilityClass.neutraliseCsvFormula(rule.getDescription());
+      fieldsToWrite[5] = UtilityClass.neutraliseCsvFormula(rule.getThenCondition().get(0)); // Message
       if (rule.getSqlSentence() != null) {
-        fieldsToWrite[6] = rule.getSqlSentence().startsWith("=") ? " " + rule.getSqlSentence()
-                : rule.getSqlSentence();
+        fieldsToWrite[6] = UtilityClass.neutraliseCsvFormula(rule.getSqlSentence());
       } else if (rule.getExpressionText() != null) {
-        fieldsToWrite[6] = rule.getExpressionText().startsWith("=") ? " " + rule.getExpressionText()
-                : rule.getExpressionText();
+        fieldsToWrite[6] = UtilityClass.neutraliseCsvFormula(rule.getExpressionText());
       }
       fieldsToWrite[7] = rule.getType().toString(); // Type of QC
       fieldsToWrite[8] = rule.getThenCondition().get(1); // Level Error
@@ -2630,7 +2641,13 @@ public class RulesServiceImpl implements RulesService {
         KieServices kieServices = KieServices.Factory.get();
         ObjectDataCompiler compiler = new ObjectDataCompiler();
         List<Map<String, String>> ruleAttribute = new ArrayList<>();
-        ruleAttribute.add(passDataToMap(rule.getReferenceId().toString(), rule.getRuleId().toString(), TypeValidation.TABLE, SchemasDrools.ID_TABLE_SCHEMA.getValue(), rule.getWhenCondition(), rule.getThenCondition().get(0), rule.getThenCondition().get(1), "tableName", "shortcode", "fieldName"));
+        try {
+          ruleAttribute.add(DroolsRuleTemplateUtils.buildRuleAttributes(ruleExpressionService, rule.getReferenceId().toString(), rule.getRuleId().toString(), TypeValidation.TABLE, SchemasDrools.ID_TABLE_SCHEMA.getValue(), rule.getWhenCondition(), false, rule.getThenCondition().get(0), rule.getThenCondition().get(1), "tableName", "shortcode", "fieldName"));
+        } catch (IllegalArgumentException e) {
+          // the condition is not an accepted expression: it is never compiled
+          LOG.info("Rule validation with Kiebase not passed: {}. {}", rule, e.getMessage());
+          return false;
+        }
         // We create the same text like in kiebase and with that part we check if the rule is correct
         KieHelper kieHelperTest = kiebaseAssemble(compiler, kieServices, ruleAttribute);
         // Check rule integrity
@@ -2747,40 +2764,6 @@ public class RulesServiceImpl implements RulesService {
     }
     LOG.info("Query to be executed: {}", newQuery);
     datasetRepository.queryRSExecution(newQuery, rule.getType(), entityName, datasetId, idTable);
-  }
-
-  /**
-   * Pass data to map.
-   *
-   * @param idSchema        the id schema
-   * @param idRule          the id rule
-   * @param typeValidation  the type validation
-   * @param schemaName      the schema name
-   * @param whenCondition   the when condition
-   * @param message         the message
-   * @param error           the error
-   * @param tableSchemaName the table schema name
-   * @param shortCode       the short code
-   * @param fieldName       the field name
-   * @return the map
-   */
-  private Map<String, String> passDataToMap(String idSchema, String idRule, TypeValidation typeValidation, String schemaName, String whenCondition, String message, String error, String tableSchemaName, String shortCode, String fieldName) {
-    Map<String, String> ruleAdd = new HashMap<>();
-    ruleAdd.put(ConditionsDrools.DATASCHEMA_ID.getValue(), idSchema);
-    ruleAdd.put(ConditionsDrools.RULE_ID.getValue(), idRule);
-    ruleAdd.put(ConditionsDrools.SCHEMA_NAME.getValue(), schemaName);
-    ruleAdd.put(ConditionsDrools.RULE_ID.getValue(), idRule);
-    ruleAdd.put(ConditionsDrools.TYPE_VALIDATION.getValue(), typeValidation.getValue());
-    ruleAdd.put(ConditionsDrools.WHEN_CONDITION.getValue(), whenCondition);
-    ruleAdd.put(ConditionsDrools.MESSAGE_FAIL_VALIDATION.getValue(), message);
-    ruleAdd.put(ConditionsDrools.TYPE_FAIL_VALIDATION.getValue(), error);
-    // the fieldname and table_name should have any value to put in the map because without it
-    // drools doesnt
-    // work
-    ruleAdd.put(ConditionsDrools.TABLE_NAME.getValue(), null != tableSchemaName && !tableSchemaName.isEmpty() ? tableSchemaName : "Dataset Table Name");
-    ruleAdd.put(ConditionsDrools.FIELD_NAME.getValue(), null != tableSchemaName && !fieldName.isEmpty() ? fieldName : "None Field Name");
-    ruleAdd.put(ConditionsDrools.SHORT_CODE.getValue(), shortCode);
-    return ruleAdd;
   }
 
   /**

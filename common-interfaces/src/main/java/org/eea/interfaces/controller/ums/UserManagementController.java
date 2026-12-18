@@ -153,7 +153,7 @@ public interface UserManagementController {
    * @param idResource the id resource
    * @param resourceGroupEnum the resource group enum
    */
-  @PutMapping("/add_user_to_resource")
+  @PutMapping("/private/add_user_to_resource")
   void addUserToResource(@RequestParam("idResource") Long idResource,
       @RequestParam("resourceGroup") ResourceGroupEnum resourceGroupEnum);
 
@@ -180,7 +180,7 @@ public interface UserManagementController {
    *
    * @return the user by email
    */
-  @GetMapping("/getUserByEmail")
+  @GetMapping("/private/getUserByEmail")
   UserRepresentationVO getUserByEmail(@RequestParam("email") String email);
 
   /**
@@ -190,7 +190,7 @@ public interface UserManagementController {
    * @param resourceGroupEnum the resource group enum
    * @param userMail the user mail
    */
-  @PutMapping("/add_contributor_to_resource")
+  @PutMapping("/private/add_contributor_to_resource")
   void addContributorToResource(@RequestParam("idResource") Long idResource,
       @RequestParam("resourceGroup") ResourceGroupEnum resourceGroupEnum,
       @RequestParam("userMail") String userMail);
@@ -200,7 +200,7 @@ public interface UserManagementController {
    *
    * @param resources the resources
    */
-  @PutMapping("/add_contributors_to_resources")
+  @PutMapping("/private/add_contributors_to_resources")
   void addContributorsToResources(@RequestBody List<ResourceAssignationVO> resources);
 
   /**
@@ -300,7 +300,7 @@ public interface UserManagementController {
    *
    * @return the user by group
    */
-  @GetMapping("/getUsersByGroup/{group}")
+  @GetMapping("/private/getUsersByGroup/{group}")
   List<UserRepresentationVO> getUsersByGroup(@PathVariable("group") String group);
 
   /**
@@ -310,7 +310,7 @@ public interface UserManagementController {
    * @param resourceGroupEnum the resource group enum
    * @param userMail the user mail
    */
-  @DeleteMapping("/remove_contributor_from_resource")
+  @DeleteMapping("/private/remove_contributor_from_resource")
   void removeContributorFromResource(@RequestParam("idResource") Long idResource,
       @RequestParam("resourceGroup") ResourceGroupEnum resourceGroupEnum,
       @RequestParam("userMail") String userMail);
@@ -320,7 +320,7 @@ public interface UserManagementController {
    *
    * @param resources the resources
    */
-  @DeleteMapping("/remove_contributors_from_resources")
+  @DeleteMapping("/private/remove_contributors_from_resources")
   void removeContributorsFromResources(@RequestBody List<ResourceAssignationVO> resources);
 
   /**

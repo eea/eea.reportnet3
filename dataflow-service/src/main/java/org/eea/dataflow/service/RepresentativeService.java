@@ -56,6 +56,15 @@ public interface RepresentativeService {
   Long updateDataflowRepresentative(RepresentativeVO representativeVO);
 
   /**
+   * Update the receipt flags of an existing representative. Nothing else is changed.
+   *
+   * @param representativeVO the representative VO
+   * @return the representative id
+   * @throws EEAException if the representative does not exist
+   */
+  Long updateRepresentativeReceipt(RepresentativeVO representativeVO) throws EEAException;
+
+  /**
    * Find all data providers
    * @param asc
    * @param sortedColumn
@@ -239,6 +248,26 @@ public interface RepresentativeService {
    * @return true, if successful
    */
   boolean authorizeByRepresentativeId(Long representativeId);
+
+  /**
+   * Checks that the current user can manage the lead reporter: the user must be steward, custodian
+   * or steward support of the dataflow the lead reporter belongs to.
+   *
+   * @param leadReporterId the lead reporter id
+   * @return true, if successful
+   */
+  boolean authorizeByLeadReporterId(Long leadReporterId);
+
+  /**
+   * Checks that the current user can manage the reporters of a data provider in a dataflow: the
+   * user must be steward, custodian or admin, or a lead reporter of that data provider in that
+   * dataflow.
+   *
+   * @param dataflowId the dataflow id
+   * @param dataProviderId the data provider id
+   * @return true, if successful
+   */
+  boolean authorizeReporterManagement(Long dataflowId, Long dataProviderId);
 
   /**
    * Find data providers by code.

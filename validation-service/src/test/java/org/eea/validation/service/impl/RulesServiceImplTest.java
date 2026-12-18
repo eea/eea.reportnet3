@@ -41,8 +41,10 @@ import org.eea.validation.persistence.schemas.rule.Rule;
 import org.eea.validation.persistence.schemas.rule.RulesSchema;
 import org.eea.validation.util.SQLCountryCompanyOrganizationCodeUtils;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -52,10 +54,16 @@ import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 
 import static org.junit.Assert.*;
@@ -149,6 +157,44 @@ public class RulesServiceImplTest {
 
   private Authentication authentication;
   private DataFlowVO dataflow;
+  
+  /**
+   * The QC export dataset id used by the downloadQCCSV tests.
+   */
+  private static final Long QC_DATASET_ID = 1L;
+  
+  /**
+   * A legitimate QC export file of dataset 1.
+   */
+  private static final String QC_OWN_FILE = "dataset-1-QCS-2026-12-08_10.00.00.csv";
+  
+  /**
+   * Whether the tests run on Windows (case-insensitive file system, junctions).
+   */
+  private static final boolean WINDOWS =
+          System.getProperty("os.name").toLowerCase().startsWith("windows");
+  
+  /**
+   * The temporary folder holding the QC export tree of the downloadQCCSV tests. Fully qualified
+   * because this class already imports the domain type org.eea...schemas.rule.Rule.
+   */
+  @org.junit.Rule
+  public TemporaryFolder tmp = new TemporaryFolder();
+  
+  /**
+   * The QC export root (validationExportPathFile).
+   */
+  private File qcExportRoot;
+  
+  /**
+   * The QC export folder of dataset 1.
+   */
+  private File qcOwnFolder;
+  
+  /**
+   * A file outside the QC export root.
+   */
+  private File qcOutsideSecret;
 
   @Before
   public void initMocks() {
@@ -2777,7 +2823,510 @@ public class RulesServiceImplTest {
     Mockito.when(schemasRepository.findTableSchema(Mockito.any(), Mockito.any()))
             .thenReturn(document);
   }
-
-
+  
+  // ------------------------------------------------------------------------------------------------
+  // downloadQCCSV: CWE-22 (Path Traversal). The fileName comes from the request and the controller
+  // deletes the returned file, so only regular files really located inside
+  // <validationExportPathFile>/dataset-<id>-QCS/ may be returned; everything else is a 404.
+  // ------------------------------------------------------------------------------------------------
+  
+  /**
+   * Download QCCSV plain export file test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVPlainExportFileTest() throws IOException {
+    prepareQcExportFolders();
+    assertQcFileServed(QC_OWN_FILE, new File(qcOwnFolder, QC_OWN_FILE));
+  }
+  
+  /**
+   * Download QCCSV dot slash prefix test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVDotSlashPrefixTest() throws IOException {
+    prepareQcExportFolders();
+    assertQcFileServed("./" + QC_OWN_FILE, new File(qcOwnFolder, QC_OWN_FILE));
+  }
+  
+  /**
+   * Download QCCSV non existing subfolder then parent test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVNonExistingSubfolderThenParentTest() throws IOException {
+    prepareQcExportFolders();
+    assertQcFileServed("sub/../" + QC_OWN_FILE, new File(qcOwnFolder, QC_OWN_FILE));
+  }
+  
+  /**
+   * Download QCCSV leave and reenter own folder test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVLeaveAndReenterOwnFolderTest() throws IOException {
+    prepareQcExportFolders();
+    assertQcFileServed("../dataset-1-QCS/" + QC_OWN_FILE, new File(qcOwnFolder, QC_OWN_FILE));
+  }
+  
+  /**
+   * Download QCCSV name containing double dot test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVNameContainingDoubleDotTest() throws IOException {
+    prepareQcExportFolders();
+    assertQcFileServed("report..v2.csv", new File(qcOwnFolder, "report..v2.csv"));
+  }
+  
+  /**
+   * Download QCCSV name starting with double dot test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVNameStartingWithDoubleDotTest() throws IOException {
+    prepareQcExportFolders();
+    assertQcFileServed("..hidden.csv", new File(qcOwnFolder, "..hidden.csv"));
+  }
+  
+  /**
+   * Download QCCSV case insensitive folder test (Windows only).
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVCaseInsensitiveFolderTest() throws IOException {
+    Assume.assumeTrue(WINDOWS);
+    prepareQcExportFolders();
+    assertQcFileServed("..\\DATASET-1-QCS\\" + QC_OWN_FILE, new File(qcOwnFolder, QC_OWN_FILE));
+  }
+  
+  /**
+   * Download QCCSV link inside own folder returns real file test. The real path is returned, so
+   * the controller deletes the real file and not a path through the link.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVLinkInsideOwnFolderReturnsRealFileTest() throws IOException {
+    prepareQcExportFolders();
+    File archive = new File(qcOwnFolder, "archive");
+    writeQcFile(new File(archive, "old-export.csv"));
+    createDirectoryLink(new File(qcOwnFolder, "link-to-archive"), archive);
+    assertQcFileServed("link-to-archive/old-export.csv", new File(archive, "old-export.csv"));
+  }
+  
+  /**
+   * Download QCCSV export root behind link test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVExportRootBehindLinkTest() throws IOException {
+    prepareQcExportFolders();
+    File linkedRoot = new File(tmp.getRoot(), "exports-link");
+    createDirectoryLink(linkedRoot, qcExportRoot);
+    ReflectionTestUtils.setField(rulesServiceImpl, "pathPublicFile",
+            linkedRoot.getAbsolutePath() + File.separator);
+    assertQcFileServed(QC_OWN_FILE, new File(qcOwnFolder, QC_OWN_FILE));
+  }
+  
+  /**
+   * Download QCCSV parent directory traversal test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVParentDirectoryTraversalTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "../CANARY-export-root.txt");
+  }
+  
+  /**
+   * Download QCCSV backslash traversal test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVBackslashTraversalTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "..\\CANARY-export-root.txt");
+  }
+  
+  /**
+   * Download QCCSV outside export root test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVOutsideExportRootTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "../../outside/secret.txt");
+  }
+  
+  /**
+   * Download QCCSV deep traversal back into root test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVDeepTraversalBackIntoRootTest() throws IOException {
+    prepareQcExportFolders();
+    String deep = String.join("", Collections.nCopies(30, "../"));
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, deep
+            + qcExportRoot.getAbsolutePath().replaceFirst("^[A-Za-z]:", "") + "/CANARY-export-root.txt");
+  }
+  
+  /**
+   * Download QCCSV other dataset folder test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVOtherDatasetFolderTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "../dataset-2-QCS/dataset-2-QCS-secret.csv");
+  }
+  
+  /**
+   * Download QCCSV sibling folder sharing prefix test. A plain String.startsWith check would accept
+   * ".../dataset-1-QCS-backup/...".
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVSiblingFolderSharingPrefixTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "../dataset-1-QCS-backup/leaked.csv");
+  }
+  
+  /**
+   * Download QCCSV own folder itself test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVOwnFolderItselfTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, ".");
+  }
+  
+  /**
+   * Download QCCSV parent folder itself test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVParentFolderItselfTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "..");
+  }
+  
+  /**
+   * Download QCCSV traversal after legit name test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVTraversalAfterLegitNameTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, QC_OWN_FILE + "/../../CANARY-export-root.txt");
+  }
+  
+  /**
+   * Download QCCSV absolute path test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVAbsolutePathTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, qcOutsideSecret.getAbsolutePath());
+  }
+  
+  /**
+   * Download QCCSV root relative path test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVRootRelativePathTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "/etc/passwd");
+  }
+  
+  /**
+   * Download QCCSV UNC path test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVUncPathTest() throws IOException {
+    prepareQcExportFolders();
+    String abs = qcOutsideSecret.getAbsolutePath();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID,
+            "\\\\localhost\\" + abs.charAt(0) + "$" + abs.substring(2));
+  }
+  
+  /**
+   * Download QCCSV device name test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVDeviceNameTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "NUL");
+  }
+  
+  /**
+   * Download QCCSV alternate data stream test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVAlternateDataStreamTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "../CANARY-export-root.txt::$DATA");
+  }
+  
+  /**
+   * Download QCCSV null byte test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVNullByteTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "../CANARY-export-root.txt\u0000.csv");
+  }
+  
+  /**
+   * Download QCCSV invalid path segment test. On Windows a segment ending in a space makes
+   * java.nio throw the unchecked InvalidPathException, which must still end as a 404 (not a 500).
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVInvalidPathSegmentTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, ".. /CANARY-export-root.txt");
+  }
+  
+  /**
+   * Download QCCSV invalid character test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVInvalidCharacterTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "a<b.csv");
+  }
+  
+  /**
+   * Download QCCSV junction to other dataset test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVJunctionToOtherDatasetTest() throws IOException {
+    prepareQcExportFolders();
+    createDirectoryLink(new File(qcOwnFolder, "link-to-dataset-2"),
+            new File(qcExportRoot, "dataset-2-QCS"));
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "link-to-dataset-2/dataset-2-QCS-secret.csv");
+  }
+  
+  /**
+   * Download QCCSV junction outside export root test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVJunctionOutsideExportRootTest() throws IOException {
+    prepareQcExportFolders();
+    createDirectoryLink(new File(qcOwnFolder, "link-outside"), qcOutsideSecret.getParentFile());
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "link-outside/secret.txt");
+  }
+  
+  /**
+   * Download QCCSV file symlink outside test (skipped where file symlinks are not permitted, e.g.
+   * Windows without admin rights or Developer Mode).
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVFileSymlinkOutsideTest() throws IOException {
+    prepareQcExportFolders();
+    File link = new File(qcOwnFolder, "innocent.csv");
+    try {
+      Files.createSymbolicLink(link.toPath(), qcOutsideSecret.toPath());
+    } catch (IOException | UnsupportedOperationException e) {
+      Assume.assumeNoException("file symlinks not permitted here", e);
+    }
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "innocent.csv");
+  }
+  
+  /**
+   * Download QCCSV missing file test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVMissingFileTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, "does-not-exist.csv");
+  }
+  
+  /**
+   * Download QCCSV dataset folder not found test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVDatasetFolderNotFoundTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(99L, "../dataset-1-QCS/" + QC_OWN_FILE);
+  }
+  
+  /**
+   * Download QCCSV missing export root test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVMissingExportRootTest() throws IOException {
+    prepareQcExportFolders();
+    ReflectionTestUtils.setField(rulesServiceImpl, "pathPublicFile",
+            new File(tmp.getRoot(), "does-not-exist").getAbsolutePath());
+    rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, QC_OWN_FILE);
+  }
+  
+  /**
+   * Download QCCSV negative dataset id test.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void downloadQCCSVNegativeDatasetIdTest() throws IOException {
+    prepareQcExportFolders();
+    rulesServiceImpl.downloadQCCSV(-1L, "../CANARY-export-root.txt");
+  }
+  
+  /**
+   * Download QCCSV rejection is always 404 test. Every rejected fileName must end as a 404
+   * ResponseStatusException: the controller maps only IOException/ResponseStatusException to 404,
+   * anything else becomes an HTTP 500.
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void downloadQCCSVRejectionIsAlways404Test() throws IOException {
+    prepareQcExportFolders();
+    String abs = qcOutsideSecret.getAbsolutePath();
+    String[] rejected = {"", "./", "../", "..\\/..\\/outside/secret.txt", "../..\\outside\\secret.txt",
+            "....//CANARY-export-root.txt", "..;/CANARY-export-root.txt", ".../CANARY-export-root.txt",
+            "..%2fCANARY-export-root.txt", abs.replace('\\', '/'), File.separator + "Windows"
+            + File.separator + "win.ini", abs.substring(0, 2) + "CANARY-export-root.txt",
+            "\\\\?\\" + abs, "\\\\.\\" + abs, "CON", "COM1.csv", "../NUL",
+            "..\\dataset-2-QCS\\dataset-2-QCS-secret.csv:secret", "../CANARY-export-root.txt.",
+            "../CANARY-export-root.txt   ", QC_OWN_FILE + "\u0000", QC_OWN_FILE + " /x", "a|b.csv",
+            "a?b.csv", "*.csv", "../CANARY\"export.txt", "link/../../x", "\uFF0E\uFF0E\uFF0Fx"};
+    for (String fileName : rejected) {
+      try {
+        File served = rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, fileName);
+        fail("Path traversal not blocked: fileName=[" + fileName + "] resolved to " + served);
+      } catch (ResponseStatusException e) {
+        assertEquals("fileName=[" + fileName + "]", HttpStatus.NOT_FOUND, e.getStatus());
+      } catch (RuntimeException | IOException e) {
+        fail("fileName=[" + fileName + "] threw " + e + " (would become HTTP 500)");
+      }
+    }
+  }
+  
+  /**
+   * Creates the QC export tree used by the downloadQCCSV tests and points pathPublicFile to it.
+   *
+   * <pre>
+   * tmp/exports/                                   (validationExportPathFile)
+   *   CANARY-export-root.txt
+   *   dataset-1-QCS/{QC_OWN_FILE, report..v2.csv, ..hidden.csv}
+   *   dataset-1-QCS-backup/leaked.csv              (sibling folder sharing the prefix)
+   *   dataset-2-QCS/dataset-2-QCS-secret.csv       (another dataset's export)
+   * tmp/outside/secret.txt                         (outside the export root)
+   * </pre>
+   *
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  private void prepareQcExportFolders() throws IOException {
+    qcExportRoot = tmp.newFolder("exports");
+    qcOwnFolder = new File(qcExportRoot, "dataset-1-QCS");
+    writeQcFile(new File(qcOwnFolder, QC_OWN_FILE));
+    writeQcFile(new File(qcOwnFolder, "report..v2.csv"));
+    writeQcFile(new File(qcOwnFolder, "..hidden.csv"));
+    writeQcFile(new File(qcExportRoot, "CANARY-export-root.txt"));
+    writeQcFile(new File(qcExportRoot, "dataset-1-QCS-backup/leaked.csv"));
+    writeQcFile(new File(qcExportRoot, "dataset-2-QCS/dataset-2-QCS-secret.csv"));
+    qcOutsideSecret = new File(tmp.getRoot(), "outside/secret.txt");
+    writeQcFile(qcOutsideSecret);
+    // production value ends with a separator ("C:\validationExportFiles\")
+    ReflectionTestUtils.setField(rulesServiceImpl, "pathPublicFile",
+            qcExportRoot.getAbsolutePath() + File.separator);
+  }
+  
+  /**
+   * Asserts that downloadQCCSV returns the real path of the expected file.
+   *
+   * @param fileName the requested file name
+   * @param expected the expected file
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  private void assertQcFileServed(String fileName, File expected) throws IOException {
+    File served = rulesServiceImpl.downloadQCCSV(QC_DATASET_ID, fileName);
+    assertEquals(expected.toPath().toRealPath(), served.toPath());
+    assertTrue(served.isFile());
+  }
+  
+  /**
+   * Creates a directory junction on Windows (no admin rights needed) or a symbolic link elsewhere.
+   *
+   * @param link   the link to create
+   * @param target the link target
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  private static void createDirectoryLink(File link, File target) throws IOException {
+    if (WINDOWS) {
+      try {
+        Process process = new ProcessBuilder("cmd", "/c", "mklink", "/J", link.getAbsolutePath(),
+                target.getAbsolutePath()).redirectErrorStream(true).start();
+        if (process.waitFor() != 0 || !link.exists()) {
+          throw new IOException("mklink /J failed for " + link);
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IOException(e);
+      }
+    } else {
+      Files.createSymbolicLink(link.toPath(), target.toPath());
+    }
+  }
+  
+  /**
+   * Writes a small QC export file, creating its parent folders.
+   *
+   * @param file the file
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  private static void writeQcFile(File file) throws IOException {
+    file.getParentFile().mkdirs();
+    Files.write(file.toPath(), ("content of " + file.getName()).getBytes(StandardCharsets.UTF_8));
+  }
 
 }

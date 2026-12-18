@@ -34,6 +34,10 @@ import org.eea.interfaces.vo.orchestrator.JobProcessVO;
 import org.eea.interfaces.vo.orchestrator.JobVO;
 import org.eea.interfaces.vo.orchestrator.enums.JobInfoEnum;
 import org.eea.interfaces.vo.orchestrator.enums.JobStatusEnum;
+import org.eea.interfaces.vo.orchestrator.enums.JobTypeEnum;
+import org.eea.interfaces.vo.lock.enums.LockSignature;
+import org.eea.lock.service.LockService;
+import org.eea.utils.LiteralConstants;
 import org.eea.interfaces.vo.recordstore.enums.ProcessStatusEnum;
 import org.eea.interfaces.vo.recordstore.enums.ProcessTypeEnum;
 import org.eea.interfaces.vo.validation.TaskVO;
@@ -135,6 +139,9 @@ public class ValidationControllerImpl implements ValidationController {
   @Autowired
   private KafkaSenderUtils kafkaSenderUtils;
 
+  @Autowired
+  private LockService lockService;
+
   /**
    * Executes the validation job
    *
@@ -146,7 +153,7 @@ public class ValidationControllerImpl implements ValidationController {
   @SneakyThrows
   @Override
   @PutMapping(value = "/dataset/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
-  @PreAuthorize("secondLevelAuthorize(#datasetId,'DATASET_STEWARD','DATASET_LEAD_REPORTER','DATASET_REPORTER_WRITE','DATASCHEMA_STEWARD','DATASCHEMA_CUSTODIAN','DATASCHEMA_EDITOR_WRITE','EUDATASET_CUSTODIAN','TESTDATASET_CUSTODIAN','TESTDATASET_STEWARD_SUPPORT','TESTDATASET_STEWARD','REFERENCEDATASET_CUSTODIAN','REFERENCEDATASET_LEAD_REPORTER','REFERENCEDATASET_STEWARD')  OR hasAnyRole('ADMIN')")
+  @PreAuthorize("(secondLevelAuthorize(#datasetId,'DATASET_STEWARD','DATASET_LEAD_REPORTER','DATASET_REPORTER_WRITE','DATASCHEMA_STEWARD','DATASCHEMA_CUSTODIAN','DATASCHEMA_EDITOR_WRITE','EUDATASET_CUSTODIAN','TESTDATASET_CUSTODIAN','TESTDATASET_STEWARD_SUPPORT','TESTDATASET_STEWARD','REFERENCEDATASET_CUSTODIAN','REFERENCEDATASET_LEAD_REPORTER','REFERENCEDATASET_STEWARD') AND (#jobId == null OR hasRole('FEIGN'))) OR hasAnyRole('ADMIN')")
   @LockMethod(removeWhenFinish = false)
   @ApiOperation(value = "Executes a job that validates dataset data for a given dataset id", hidden = true)
   @ApiResponse(code = 400, message = EEAErrorMessage.DATASET_INCORRECT_ID)
@@ -168,6 +175,9 @@ public class ValidationControllerImpl implements ValidationController {
     if (jobId!=null) {
       jobVO = jobControllerZuul.findJobById(jobId);
       if (!released) {
+        if (!isQueuedValidationJobOf(jobVO, datasetId)) {
+          refuseJob(jobId, datasetId, preparationCode);
+        }
         jobControllerZuul.updateJobStatus(jobId, JobStatusEnum.IN_PROGRESS);
       }
     }
@@ -198,6 +208,9 @@ public class ValidationControllerImpl implements ValidationController {
           EEAErrorMessage.DATASET_INCORRECT_ID);
     }
     DataSetMetabaseVO dataset = datasetMetabaseControllerZuul.findDatasetMetabaseById(datasetId);
+    if (released && jobVO != null && !isReleaseJobInProgressOf(jobVO, dataset)) {
+      refuseJob(jobId, datasetId, preparationCode);
+    }
     // Check for provider validity.
     validationHelper.assertValidProviderCodeForDataflow(jobId, datasetId, dataset.getDataflowId(),user ,validateAsProviderCode);
     String uuid = UUID.randomUUID().toString();
@@ -306,6 +319,44 @@ public class ValidationControllerImpl implements ValidationController {
       LOG.error("Unexpected error! Error validating dataset data for datasetId {} with jobId {}. Message: {}", datasetId, jobId, e.getMessage());
       throw e;
     }
+  }
+
+  /**
+   * Whether the job is the one the orchestrator dispatches for a normal validation of this dataset:
+   * a validation job, not a release, still queued, created for this dataset.
+   */
+  private boolean isQueuedValidationJobOf(JobVO job, Long datasetId) {
+    return job != null && JobTypeEnum.VALIDATION == job.getJobType() && !job.isRelease()
+        && JobStatusEnum.QUEUED == job.getJobStatus()
+        && Objects.equals(datasetId, job.getDatasetId());
+  }
+
+  /**
+   * Whether the job is the release job that validates this dataset: a validation job marked as a
+   * release, already started by the release, for the dataset's dataflow and provider.
+   */
+  private boolean isReleaseJobInProgressOf(JobVO job, DataSetMetabaseVO dataset) {
+    return JobTypeEnum.VALIDATION == job.getJobType() && job.isRelease()
+        && JobStatusEnum.IN_PROGRESS == job.getJobStatus()
+        && Objects.equals(dataset.getDataflowId(), job.getDataflowId())
+        && Objects.equals(dataset.getDataProviderId(), job.getProviderId());
+  }
+
+  /**
+   * Refuses a job that doesn't match the requested validation, before anything is changed. Removes
+   * only the lock this call took (@LockMethod, removeWhenFinish=false), so the dataset isn't left
+   * locked.
+   */
+  private void refuseJob(Long jobId, Long datasetId, String preparationCode) {
+    LOG.error("Job {} does not match the validation of datasetId {}. Validation refused", jobId,
+        datasetId);
+    Map<String, Object> lockCriteria = new HashMap<>();
+    lockCriteria.put(LiteralConstants.SIGNATURE, LockSignature.FORCE_EXECUTE_VALIDATION.getValue());
+    lockCriteria.put(LiteralConstants.DATASETID, datasetId);
+    lockCriteria.put(LiteralConstants.PREPARATION_CODE, preparationCode);
+    lockService.removeLockByCriteria(lockCriteria);
+    throw new ResponseStatusException(HttpStatus.CONFLICT,
+        String.format("Job %s does not match the validation of dataset %s", jobId, datasetId));
   }
 
   /**

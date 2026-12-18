@@ -144,11 +144,15 @@ public class DataflowServiceWebLinkImpl implements DataflowWebLinkService {
    * @throws EEAException the EEA exception
    */
   @Override
-  public void removeWebLink(Long webLinkId) throws EEAException {
+  public void removeWebLink(Long webLinkId, Long dataflowId) throws EEAException {
 
     Dataflow dataFlow = dataflowRepository.findDataflowByWeblinks_Id(webLinkId);
     if (null == dataFlow) {
       throw new EntityNotFoundException(EEAErrorMessage.DATAFLOW_NOTFOUND);
+    }
+    // the caller was authorized on dataflowId only: the link must belong to it
+    if (!dataFlow.getId().equals(dataflowId)) {
+      throw new EntityNotFoundException(EEAErrorMessage.ID_LINK_NOT_FOUND);
     }
 
     try {
@@ -167,13 +171,17 @@ public class DataflowServiceWebLinkImpl implements DataflowWebLinkService {
    * @throws EEAException the EEA exception
    */
   @Override
-  public void updateWebLink(WeblinkVO weblinkVO) throws EEAException {
+  public void updateWebLink(WeblinkVO weblinkVO, Long dataflowId) throws EEAException {
 
     Weblink weblink = dataflowWebLinkMapper.classToEntity(weblinkVO);
 
     Dataflow dataFlow = dataflowRepository.findDataflowByWeblinks_Id(weblink.getId());
     if (null == dataFlow) {
       throw new EntityNotFoundException(EEAErrorMessage.DATAFLOW_NOTFOUND);
+    }
+    // the caller was authorized on dataflowId only: the link must belong to it
+    if (!dataFlow.getId().equals(dataflowId)) {
+      throw new EntityNotFoundException(EEAErrorMessage.ID_LINK_NOT_FOUND);
     }
     Long dataFlowId = dataFlow.getId();
 

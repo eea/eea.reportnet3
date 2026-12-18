@@ -35,7 +35,14 @@ export const Message = ({
   const { getDateTimeFormatByUserPreferences } = useDateTimeFormatByUserPreferences();
 
   const getMessageContent = () => {
-    let content = message.content.replace(/(?:\r\n|\r|\n)/g, '<br/>');
+    // Escape HTML special characters to prevent XSS
+    const escapeHtml = value =>
+        value.replace(
+            /[&<>"']/g,
+            character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character])
+        );
+    const rawMessageContent = message.content == null ? '' : String(message.content);
+    let content = escapeHtml(rawMessageContent).replace(/(?:\r\n|\r|\n)/g, '<br/>');
 
     if (message.automatic) {
       const [statusTitle, status, feedbackMessageTitle, ...feedbackMessage] = content.split(/(?::|,)+/);

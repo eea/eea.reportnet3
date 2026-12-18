@@ -30,6 +30,7 @@ import org.eea.interfaces.vo.integration.IntegrationVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -71,6 +72,18 @@ public class ZipUtils {
   @Autowired
   private RulesControllerZuul rulesControllerZuul;
 
+  /** The max number of files in an imported schema ZIP file. */
+  @Value("${dataset.import.schema-zip.max-entries:100}")
+  private int schemaZipMaxEntries = 100;
+
+  /** The max unzipped size of one file in an imported schema ZIP file (10 MB). */
+  @Value("${dataset.import.schema-zip.max-entry-bytes:10485760}")
+  private long schemaZipMaxEntryBytes = 10485760L;
+
+  /** The max unzipped size of an imported schema ZIP file (50 MB). */
+  @Value("${dataset.import.schema-zip.max-total-bytes:52428800}")
+  private long schemaZipMaxTotalBytes = 52428800L;
+
 
   /**
    * Un zip import schema.
@@ -96,7 +109,9 @@ public class ZipUtils {
     List<byte[]> qcrulesBytes = new ArrayList<>();
 
     if ("zip".equalsIgnoreCase(multipartFileMimeType)) {
-      try (ZipInputStream zip = new ZipInputStream(is)) {
+      // The schema files are read into memory, so the unzipped size is limited (VG-049)
+      try (ZipInputStream zip = new BoundedZipInputStream(is, schemaZipMaxEntries,
+          schemaZipMaxEntryBytes, schemaZipMaxTotalBytes)) {
         for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
 
           String entryName = entry.getName();

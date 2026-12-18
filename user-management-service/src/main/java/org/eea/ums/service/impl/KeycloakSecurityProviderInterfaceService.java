@@ -28,13 +28,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 
 import javax.annotation.Nullable;
 import javax.annotation.PostConstruct;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -56,6 +63,18 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
    * The Constant APIKEYS.
    */
   private static final String API_KEYS = "ApiKeys";
+
+  /**
+   * The cache of API key authentications (API key to TokenVO).
+   */
+  public static final String API_KEY_CACHE = "api_key";
+
+  /**
+   * Prefix of the logout index entries: SHA-256 of a refresh token to the session key issued with
+   * it, so logout (which only receives the refresh token) can remove the session from the cache.
+   */
+  private static final String LOGOUT_INDEX_PREFIX = "ums:logout:";
+
   /**
    * The keycloak connector service.
    */
@@ -77,10 +96,22 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
   private RedisTemplate<String, CacheTokenVO> securityRedisTemplate;
 
   /**
+   * The string redis template, holding the logout index.
+   */
+  @Autowired
+  private StringRedisTemplate stringRedisTemplate;
+
+  /**
    * The jwt token provider.
    */
   @Autowired
   private JwtTokenProvider jwtTokenProvider;
+
+  /**
+   * The cache manager, used to evict replaced API keys from the api_key cache.
+   */
+  @Autowired
+  private CacheManager cacheManager;
 
 
   /** The users. */
@@ -167,14 +198,19 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
 
 
   /**
-   * Do logout.
+   * Do logout: ends the Keycloak session and removes the session key from the token cache, so a
+   * copied session key stops working at once. The cache is cleaned even if Keycloak fails.
    *
-   * @param authToken the auth token
+   * @param authToken the refresh token of the session
    */
   @Override
   public void doLogout(String authToken) {
-    keycloakConnectorService.logout(authToken);
-    LOG.info("Auth token {} logged out and removed from cache succesfully", authToken);
+    try {
+      keycloakConnectorService.logout(authToken);
+    } finally {
+      removeSessionFromCache(authToken);
+    }
+    LOG.info("User session logged out and removed from cache successfully");
   }
 
   /**
@@ -688,8 +724,12 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
    * @return the token VO
    */
   @Override
-  @Cacheable(value = "api_key")
+  @Cacheable(value = API_KEY_CACHE, unless = "#result == null")
   public TokenVO authenticateApiKey(String apiKey) {
+    if (StringUtils.isBlank(apiKey)) {
+      LOG.error("Empty api key supplied");
+      return null;
+    }
     List<UserRepresentation> userRepresentations = new ArrayList<>();
     Long dataflowId = 0l;
 
@@ -700,9 +740,11 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
         List<String> apiKeys = userRepresentation.getAttributes().get(API_KEYS);
         // an api key in attributes is represented as a string where positions are:
         // ApiKeyValue,dataflowId,dataproviderId
-
-        String userApiKey =
-                apiKeys.stream().filter(value -> value.startsWith(apiKey)).findFirst().orElse("");
+        // Only the ApiKeyValue part is compared, and it must match the supplied key exactly
+        // (a prefix of a stored key must not authenticate).
+        String userApiKey = apiKeys.stream()
+                .filter(value -> null != value && apiKey.equals(value.split(",", 2)[0]))
+                .findFirst().orElse("");
         if (StringUtils.isNotEmpty(userApiKey)) {
 
           String[] apiKeyValues = userApiKey.split(",");
@@ -714,7 +756,7 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
     TokenVO tokenVO = null;
     if (1 == userRepresentations.size()) {
       UserRepresentation user = userRepresentations.get(0);
-      LOG.info("Found user {} with api key {}", user.getUsername(), apiKey);
+      LOG.info("Found user {} with the supplied api key", user.getUsername());
       tokenVO = new TokenVO();
       tokenVO.setUserId(user.getId());
       Set<String> userGroups = new HashSet<>();
@@ -735,10 +777,10 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
               .map(RoleRepresentation::getName).collect(Collectors.toSet()));
 
       tokenVO.setPreferredUsername(user.getUsername());
-      LOG.info("User {} logged in and cached successfully via api key {}",
-              tokenVO.getPreferredUsername(), apiKey);
+      LOG.info("User {} logged in and cached successfully via api key",
+              tokenVO.getPreferredUsername());
     } else {
-      LOG.error("{} users found with api key {} ", userRepresentations.size(), apiKey);
+      LOG.error("{} users found with the supplied api key", userRepresentations.size());
     }
 
     return tokenVO;
@@ -776,7 +818,10 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
       } while (usersReload < 2);
     }
     TokenVO tokenVO = null;
-    if (1 == userRepresentations.size()) {
+    if (1 == userRepresentations.size() && !isEnabledInKeycloak(userRepresentations.get(0))) {
+      LOG.warn("User {} with email {} is disabled or no longer exists, login by email refused",
+          userRepresentations.get(0).getUsername(), email);
+    } else if (1 == userRepresentations.size()) {
       UserRepresentation user = userRepresentations.get(0);
       LOG.info("Found user {} with email {}", user.getUsername(), email);
       tokenVO = new TokenVO();
@@ -828,12 +873,14 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
             attributes.get(API_KEYS) != null ? attributes.get(API_KEYS) : new ArrayList<>();
     String newValueAttribute = dataflowId + "," + dataProvider;
     // Find and remove old key
+    String oldApiKey = null;
     if (!apiKeys.isEmpty()) {
       for (String keyString : apiKeys) {
         int index = keyString.indexOf(",");
         if (index!=-1) {
           String keySubstring = keyString.substring(index+1);
           if (keySubstring.equals(newValueAttribute)) {
+            oldApiKey = keyString.substring(0, index);
             apiKeys.remove(keyString);
             break;
           }
@@ -844,7 +891,34 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
     attributes.put(API_KEYS, apiKeys);
     user.setAttributes(attributes);
     keycloakConnectorService.updateUser(user);
+    // Evict the replaced key only after Keycloak no longer holds it: a lookup running in
+    // between would otherwise find the old key again and put it back in the cache.
+    evictApiKeyFromCache(oldApiKey);
     return apiKey;
+  }
+
+  /**
+   * Removes an API key from the api_key cache, so it stops authenticating at once on every
+   * instance (the cache is shared in Redis).
+   *
+   * @param apiKey the api key to evict, ignored when empty
+   */
+  private void evictApiKeyFromCache(String apiKey) {
+    if (StringUtils.isEmpty(apiKey)) {
+      return;
+    }
+    Cache cache = cacheManager.getCache(API_KEY_CACHE);
+    if (null != cache) {
+      try {
+        cache.evict(apiKey);
+        LOG.info("Replaced api key evicted from the {} cache", API_KEY_CACHE);
+      } catch (RuntimeException e) {
+        // The new key is already stored in Keycloak; the old entry still expires with the TTL
+        LOG.error("Replaced api key could not be evicted from the {} cache", API_KEY_CACHE, e);
+      }
+    } else {
+      LOG.error("Cache {} not found, the replaced api key could not be evicted", API_KEY_CACHE);
+    }
   }
 
   /**
@@ -979,7 +1053,74 @@ public class KeycloakSecurityProviderInterfaceService implements SecurityProvide
     cacheTokenVO.setExpiration(tokenVO.getAccessTokenExpiration());
     String key = UUID.randomUUID().toString();
     securityRedisTemplate.opsForValue().set(key, cacheTokenVO, cacheExpireIn, TimeUnit.SECONDS);
+    if (StringUtils.isNotBlank(tokenVO.getRefreshToken())) {
+      stringRedisTemplate.opsForValue().set(logoutIndexKey(tokenVO.getRefreshToken()), key,
+          cacheExpireIn, TimeUnit.SECONDS);
+    }
     return key;
+  }
+
+  /**
+   * Checks the user's current state in Keycloak, since the cached user list may be out of date.
+   *
+   * @param cachedUser the user found in the cached list
+   * @return true if the user still exists in Keycloak and is enabled
+   */
+  private boolean isEnabledInKeycloak(UserRepresentation cachedUser) {
+    UserRepresentation currentUser;
+    try {
+      currentUser = keycloakConnectorService.getUser(cachedUser.getId());
+    } catch (HttpClientErrorException.NotFound e) {
+      // Keycloak answers 404 for a user deleted since the user list was cached
+      return false;
+    }
+    return null != currentUser && Boolean.TRUE.equals(currentUser.isEnabled());
+  }
+
+  /**
+   * Removes the session key issued with the given refresh token, and its logout index entry, from
+   * the token cache. Sessions created before the logout index existed have no entry and are left to
+   * expire. A cache error is logged and doesn't fail the logout.
+   *
+   * @param refreshToken the refresh token
+   */
+  private void removeSessionFromCache(String refreshToken) {
+    if (StringUtils.isBlank(refreshToken)) {
+      return;
+    }
+    try {
+      String indexKey = logoutIndexKey(refreshToken);
+      String sessionKey = stringRedisTemplate.opsForValue().get(indexKey);
+      if (null != sessionKey) {
+        securityRedisTemplate.delete(sessionKey);
+        stringRedisTemplate.delete(indexKey);
+      }
+    } catch (RuntimeException e) {
+      LOG.error("Could not remove the logged out session from the token cache. Message: {}",
+          e.getMessage());
+    }
+  }
+
+  /**
+   * Builds the logout index key of a refresh token. The refresh token is hashed so it never appears
+   * in a cache key.
+   *
+   * @param refreshToken the refresh token
+   * @return the logout index key
+   */
+  private static String logoutIndexKey(String refreshToken) {
+    try {
+      byte[] hash = MessageDigest.getInstance("SHA-256")
+          .digest(refreshToken.getBytes(StandardCharsets.UTF_8));
+      StringBuilder hex = new StringBuilder(LOGOUT_INDEX_PREFIX);
+      for (byte b : hash) {
+        hex.append(String.format("%02x", b));
+      }
+      return hex.toString();
+    } catch (NoSuchAlgorithmException e) {
+      // Every Java runtime must support SHA-256
+      throw new IllegalStateException("SHA-256 is not available", e);
+    }
   }
 
   /**

@@ -43,6 +43,7 @@ import org.eea.dataset.service.DatasetService;
 import org.eea.dataset.service.DatasetTableService;
 import org.eea.dataset.service.ParquetConverterService;
 import org.eea.dataset.service.ReleaseFieldLimitWarningComponent;
+import org.eea.dataset.service.file.BoundedZipInputStream;
 import org.eea.dataset.service.file.CSVSegmentedReaderStrategy;
 import org.eea.dataset.service.file.FileCommonUtils;
 import org.eea.dataset.service.file.interfaces.IFileExportContext;
@@ -188,6 +189,18 @@ public class FileTreatmentHelper implements DisposableBean {
      */
     @Value("${importPath}")
     private String importPath;
+
+    /** The max number of entries in an imported ZIP file (same limits as the big-data import). */
+    @Value("${dataset.import.zip.max-entries:100000}")
+    private int zipMaxEntries = 100000;
+
+    /** The max unzipped size of one file in an imported ZIP file (5 GB). */
+    @Value("${dataset.import.zip.max-entry-bytes:5368709120}")
+    private long zipMaxEntryBytes = 5368709120L;
+
+    /** The max unzipped size of an imported ZIP file (5 GB). */
+    @Value("${dataset.import.zip.max-total-bytes:5368709120}")
+    private long zipMaxTotalBytes = 5368709120L;
 
     /**
      * The field max length.
@@ -388,6 +401,9 @@ public class FileTreatmentHelper implements DisposableBean {
     @Autowired
     private SpatialDataHandling spatialDataHandling;
 
+    /** File types the internal import can actually process (ZIP entries are filtered to CSV). */
+    private static final Set<String> SUPPORTED_IMPORT_TYPES = Set.of("csv", "zip", "xlsx");
+
 
     /**
      * Initialize the executor service.
@@ -566,6 +582,17 @@ public class FileTreatmentHelper implements DisposableBean {
      */
     public void importFileData(Long datasetId, Long dataflowId, String tableSchemaId, MultipartFile file,
                                boolean replace, Long integrationId, String delimiter, Long jobId) throws EEAException {
+
+
+        // VG-052: refuse formats with no import handler before any lock, process or data change.
+        // Integrations (FME) handle their own formats, so they are not checked here.
+        if (integrationId == null) {
+            String extension = datasetService.getMimetype(file.getOriginalFilename()).toLowerCase(Locale.ROOT);
+            if (!SUPPORTED_IMPORT_TYPES.contains(extension)) {
+                LOG.error("Import refused for datasetId {}: unsupported file type {}", datasetId, extension);
+                throw new InvalidFileException(EEAErrorMessage.FILE_FORMAT);
+            }
+        }
 
         if (delimiter != null && delimiter.length() > 1) {
             LOG.error("Error when importing file data for datasetId {} and tableSchemaId {}. ReplaceData is {}. The size of the delimiter cannot be greater than 1", datasetId, tableSchemaId, replace);
@@ -933,7 +960,7 @@ public class FileTreatmentHelper implements DisposableBean {
                             String modifiedJson = spatialDataHandling.decodeSpatialData(buffer);
                             columns[j] = modifiedJson;
                         }else {
-                            columns[j] = rs.getString(headers.get(j));
+                            columns[j] = UtilityClass.neutraliseCsvFormula(rs.getString(headers.get(j)));
                         }
                     }
                 }
@@ -1679,7 +1706,8 @@ public class FileTreatmentHelper implements DisposableBean {
                 List<File> files = new ArrayList<>();
                 if (null == integrationVO && "zip".equalsIgnoreCase(multipartFileMimeType)) {
                     try (InputStream input = multipartFile.getInputStream()) {
-                        try (ZipInputStream zip = new ZipInputStream(input)) {
+                        try (ZipInputStream zip = new BoundedZipInputStream(input, zipMaxEntries,
+                                zipMaxEntryBytes, zipMaxTotalBytes)) {
                             files = unzipAndStore(folder, saveLocationPath, zip);
                         } catch (Exception e) {
                             LOG.error("Unexpected error! Error in unzipAndStore for datasetId {} and tableSchemaId {}. Message: {}", datasetId, tableSchemaId, e.getMessage());
@@ -1806,14 +1834,17 @@ public class FileTreatmentHelper implements DisposableBean {
                     LOG.info("Stored file {}", file.getPath());
                 } catch (Exception e) {
                     LOG.error("Unexpected error! Error in copyLarge for saveLocationPath {}. Message: {}", saveLocationPath, e.getMessage());
+                    FileUtils.deleteQuietly(file);
                     throw e;
                 }
 
-                entry = zip.getNextEntry();
                 files.add(file);
+                entry = zip.getNextEntry();
             }
           } catch (Exception e) {
               LOG.error("Unexpected error processing file! Message: {}", e.getMessage());
+              // the import fails, so do not leave the files unzipped so far on the import disk
+              files.forEach(FileUtils::deleteQuietly);
               throw e;
           }
           return files;
@@ -2392,6 +2423,11 @@ public class FileTreatmentHelper implements DisposableBean {
                 }
             }
 
+            // VG-052: if a file failed and no import task was queued, nothing else will close the
+            // import, so finish it here (status ERROR_IN_IMPORT, notification, locks incl. release lock).
+            if (error != null && createCsvFinalizationCommand) {
+                finishImportProcess(datasetId, processId, tableSchemaId, originalFileName, error, false);
+            }
 
         }
         /**
@@ -2821,6 +2857,11 @@ public class FileTreatmentHelper implements DisposableBean {
                 if (FileTypeEnum.getEnum(mimeType.toLowerCase()) == FileTypeEnum.XLSX) {
                     this.addExcelImportTaskToProcess(filePath, partition.getId(), idTableSchema,dataflowId, datasetId, fileName, replace,
                             schema, connectionDataVO, processId, EventType.COMMAND_IMPORT_EXCEL_FILE_TO_DATASET, delimiter);
+                }
+
+                if (FileTypeEnum.getEnum(mimeType.toLowerCase()) != CSV
+                        && FileTypeEnum.getEnum(mimeType.toLowerCase()) != FileTypeEnum.XLSX) {
+                    throw new InvalidFileException(EEAErrorMessage.FILE_FORMAT);
                 }
 
                 parquetConverterService.updateImportStatistics(idTableSchema, linesToBeInserted, dataSetMetabase, fileExtension);

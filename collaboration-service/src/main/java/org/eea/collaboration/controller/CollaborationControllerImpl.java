@@ -83,7 +83,7 @@ public class CollaborationControllerImpl implements CollaborationController {
    */
   @Override
   @HystrixCommand
-  @PostMapping("/createMessage/dataflow/{dataflowId}")
+  @PostMapping("/private/createMessage/dataflow/{dataflowId}")
   @PreAuthorize("secondLevelAuthorize(#dataflowId, 'DATAFLOW_STEWARD', 'DATAFLOW_CUSTODIAN','DATAFLOW_LEAD_REPORTER', 'DATAFLOW_REPORTER_READ', 'DATAFLOW_REPORTER_WRITE','DATAFLOW_STEWARD_SUPPORT')OR hasAnyRole('ADMIN')")
   @ApiOperation(value = "Creates a new message assigned to a Dataflow", hidden = true,
           response = MessageVO.class)
@@ -93,6 +93,35 @@ public class CollaborationControllerImpl implements CollaborationController {
           @ApiParam(value = "Dataflow Id you're assigning the message to",
                   example = "0") @PathVariable("dataflowId") Long dataflowId, @ApiParam(value = "Message Object") @RequestBody MessageVO messageVO,
           @ApiParam(value = "user") @RequestParam(required = false) String user, @ApiParam(value = "jobId") @RequestParam(required = false) Long jobId, @ApiParam(value = "emailNotification") @RequestParam(required = false) Boolean emailNotification){
+    return createMessageAs(dataflowId, messageVO, user, jobId, emailNotification);
+  }
+
+  /**
+   * Creates a message from the Feedback screen. Always as the caller, with the caller's roles: user
+   * and jobId are only accepted on the private route used by the other services.
+   *
+   * @param dataflowId the dataflow id
+   * @param messageVO the message VO
+   * @return the message VO
+   */
+  @HystrixCommand
+  @PostMapping("/createMessage/dataflow/{dataflowId}")
+  @PreAuthorize("secondLevelAuthorize(#dataflowId, 'DATAFLOW_STEWARD', 'DATAFLOW_CUSTODIAN','DATAFLOW_LEAD_REPORTER', 'DATAFLOW_REPORTER_READ', 'DATAFLOW_REPORTER_WRITE','DATAFLOW_STEWARD_SUPPORT')OR hasAnyRole('ADMIN')")
+  @ApiOperation(value = "Creates a new message assigned to a Dataflow", hidden = true,
+          response = MessageVO.class)
+  @ApiResponses(value = {@ApiResponse(code = 400, message = "Error creating message"),
+          @ApiResponse(code = 403, message = "Error creating message")})
+  public MessageVO createMessagePublic(
+          @ApiParam(value = "Dataflow Id you're assigning the message to",
+                  example = "0") @PathVariable("dataflowId") Long dataflowId, @ApiParam(value = "Message Object") @RequestBody MessageVO messageVO) {
+    // automatic (system) messages come only from the services, through the private route
+    if (messageVO != null) {
+      messageVO.setAutomatic(false);
+    }
+    return createMessageAs(dataflowId, messageVO, null, null, null);
+  }
+
+  private MessageVO createMessageAs(Long dataflowId, MessageVO messageVO, String user, Long jobId, Boolean emailNotification) {
     try {
       return collaborationService.createMessage(dataflowId, messageVO, user, jobId, emailNotification);
     } catch (EEAIllegalArgumentException e) {
@@ -223,8 +252,14 @@ public class CollaborationControllerImpl implements CollaborationController {
       if (providerId == null || dataflowId == null || messageId == null) {
         throw new EEAIllegalArgumentException(EEAErrorMessage.MESSAGING_BAD_REQUEST);
       }
+      collaborationService.getAuthorizedMessage(dataflowId, messageId);
       collaborationService.deleteMessage(messageId);
 
+    } catch (EEAForbiddenException e) {
+      LOG.error("Error deleting message, messageId {}, with message: {}", messageId,
+              e.getMessage());
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+              EEAErrorMessage.DELETING_A_MESSAGE_IN_A_DATAFLOW);
     } catch (EEAIllegalArgumentException e) {
       LOG.error("Error deleting message: {}", e.getMessage(), e);
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -312,12 +347,18 @@ public class CollaborationControllerImpl implements CollaborationController {
 
     LOG.info("Downloading message attachment from the dataflowId {}", dataflowId);
     try {
-      Message messageAttachment = collaborationService.getMessage(messageId);
+      Message messageAttachment = collaborationService.getAuthorizedMessage(dataflowId, messageId);
       String filename = messageAttachment.getContent();
       byte[] file = collaborationService.getMessageAttachment(messageId, dataflowId, filename);
       HttpHeaders httpHeaders = new HttpHeaders();
       httpHeaders.set(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + filename);
       return new ResponseEntity<>(file, httpHeaders, HttpStatus.OK);
+    } catch (EEAForbiddenException e) {
+      LOG.error(
+              "Error downloading message attachment from the dataflowId {}, with message: {}",
+              dataflowId, e.getMessage());
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+              EEAErrorMessage.DOWNLOADING_ATTACHMENT_IN_A_DATAFLOW);
     } catch (EEAException e) {
       LOG.error(
               "Error downloading message attachment from the dataflowId {}, with message: {}",

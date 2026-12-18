@@ -38,7 +38,9 @@ public interface CollaborationController {
    * @param jobId the jobId
    * @return the message VO
    */
-  @PostMapping("/createMessage/dataflow/{dataflowId}")
+  // Internal only (release and dataset status messages): user and jobId let the caller post as
+  // another user and with a job creator's roles, so they must not be reachable from outside
+  @PostMapping("/private/createMessage/dataflow/{dataflowId}")
   MessageVO createMessage(@PathVariable("dataflowId") Long dataflowId, @RequestBody MessageVO messageVO,
                           @RequestParam(required = false) String user, @RequestParam(required = false) Long jobId,
                           @RequestParam(required = false) Boolean emailNotification);

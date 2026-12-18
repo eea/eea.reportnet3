@@ -176,6 +176,13 @@ public class SqlRulesServiceImpl implements SqlRulesService {
 
   /** The Constant DATASET_: {@value}. */
   private static final String DATASET = "dataset_";
+  
+  /**
+   * A reference to a dataset schema ("dataset_<id>"), matched in any letter case: PostgreSQL treats
+   * unquoted names case-insensitively, so DATASET_5 and Dataset_5 are the schema dataset_5 (CWE-639).
+   */
+  private static final Pattern DATASET_REFERENCE =
+          Pattern.compile("\\bdataset_(\\d+)\\b", Pattern.CASE_INSENSITIVE);
 
   /** The Constant INNER_JOIN_DATASET: {@value}. */
   private static final String INNER_JOIN_DATASET = "inner join dataset_";
@@ -485,7 +492,7 @@ public class SqlRulesServiceImpl implements SqlRulesService {
       } else {
         final boolean isBigDataflow = dataFlowController.isBigDataflow(dataSetMetabaseVO.getDataflowId());
         if (!isBigDataflow) {
-          datasetRepository.validateQuery("explain " + sqlRule, datasetId);
+          datasetRepository.validateQuery(wrapInTestExplain(sqlRule), datasetId);
         }
         if (showInternalFields) {
           sb.append("SELECT * FROM (");
@@ -574,7 +581,7 @@ public class SqlRulesServiceImpl implements SqlRulesService {
       } else {
         boolean bigData = isBigData(dataSetMetabaseVO.getDataflowId());
         if (!bigData) {
-          datasetRepository.validateQuery("explain " + sqlRule, datasetId);
+          datasetRepository.validateQuery(wrapInTestExplain(sqlRule), datasetId);
           sb.append("EXPLAIN (FORMAT JSON) ");
           sb.append(sqlRule);
           String result = datasetRepository.evaluateSqlRule(datasetId, sb.toString());
@@ -839,7 +846,18 @@ public class SqlRulesServiceImpl implements SqlRulesService {
   private void checkQueryTestExecution(String query, DataSetMetabaseVO dataSetMetabaseVO, Rule rule)
       throws EEAInvalidSQLException {
     String newQuery = proccessQuery(dataSetMetabaseVO, query);
-    datasetRepository.validateQuery("explain " + newQuery, dataSetMetabaseVO.getId());
+    datasetRepository.validateQuery(wrapInTestExplain(newQuery), dataSetMetabaseVO.getId());
+  }
+
+  /**
+   * Builds the EXPLAIN used to test a QC SQL. The SQL is placed inside a sub-query, so it can only
+   * be a SELECT/WITH query and cannot add EXPLAIN options such as ANALYZE (which would run it).
+   *
+   * @param query the query
+   * @return the explain statement
+   */
+  private static String wrapInTestExplain(String query) {
+    return "explain select * from (" + query + "\n) as q";
   }
 
   /**
@@ -1324,50 +1342,47 @@ public class SqlRulesServiceImpl implements SqlRulesService {
     }
     return query;
   }
-
+  
   /**
-   * Gets the list of datasets on query.
+   * Gets the schema id and the id of all datasets referenced in the query ("dataset_<id>", in any
+   * letter case), finding them the same way as getListOfDatasetsOnQuery.
    *
    * @param query the query
-   * @return the list of datasets on query
+   * @return the map of datasets on query
    */
   private Map<String, Long> getMapOfDatasetsOnQuery(String query) {
     Map<String, Long> datasetSchamasMap = new HashMap<>();
-    String[] words = query.split("\\s+");
-    for (String word : words) {
-      if (word.contains(DATASET)) {
-        try {
-          String datasetIdFromotherSchemas =
-              word.substring(word.indexOf('_') + 1, word.indexOf('.'));
-
-          datasetSchamasMap.put(
-              datasetMetabaseController
-                  .findDatasetSchemaIdById(Long.parseLong(datasetIdFromotherSchemas)),
-              Long.parseLong(datasetIdFromotherSchemas));
-        } catch (StringIndexOutOfBoundsException | NumberFormatException e) {
-          LOG.error("Error validating SQL rule, processing the sentence {}. Message {}",
-              query, e.getMessage(), e);
-          throw e;
-        }
+    Matcher matcher = DATASET_REFERENCE.matcher(query);
+    while (matcher.find()) {
+      try {
+        String datasetIdFromotherSchemas = matcher.group(1);
+        
+        datasetSchamasMap.put(
+                datasetMetabaseController
+                        .findDatasetSchemaIdById(Long.parseLong(datasetIdFromotherSchemas)),
+                Long.parseLong(datasetIdFromotherSchemas));
+      } catch (NumberFormatException e) {
+        LOG.error("Error validating SQL rule, processing the sentence {}. Message {}",
+                query, e.getMessage(), e);
+        throw e;
       }
     }
     return datasetSchamasMap;
   }
-
+  
   /**
-   * Gets a list with the id of the query datasets.
+   * Gets the ids of all datasets referenced in the query ("dataset_<id>", in any letter case).
+   * The cross-dataset access check only checks the ids returned here, so any reference not found
+   * here would be executed without that check.
    *
    * @param query the query
    * @return Gets a list with the id of the query datasets
    */
   private List<String> getListOfDatasetsOnQuery(String query) {
     List<String> datasetsIdList = new ArrayList<>();
-    String[] words = query.split("\\s+");
-    for (String word : words) {
-      if (word.contains(DATASET)) {
-        String datasetId = word.substring(word.indexOf(DATASET) + 8, word.indexOf('.'));
-        datasetsIdList.add(datasetId);
-      }
+    Matcher matcher = DATASET_REFERENCE.matcher(query);
+    while (matcher.find()) {
+      datasetsIdList.add(matcher.group(1));
     }
     return datasetsIdList;
   }

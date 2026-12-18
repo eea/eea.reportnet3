@@ -2,6 +2,7 @@ package org.eea.document.controller;
 
 import feign.FeignException;
 import org.eea.document.service.DocumentService;
+import org.eea.document.service.DocumentServiceDL;
 import org.eea.document.type.FileResponse;
 import org.eea.exception.EEAErrorMessage;
 import org.eea.exception.EEAException;
@@ -47,6 +48,10 @@ public class DocumentControllerImplTest {
   /** The document service. */
   @Mock
   private DocumentService documentService;
+
+  /** The document service for big data dataflows. */
+  @Mock
+  private DocumentServiceDL documentServiceDL;
 
   /** The file mock. */
   private MockMultipartFile fileMock;
@@ -313,11 +318,92 @@ public class DocumentControllerImplTest {
     content.setBytes(fileMock.getBytes());
     DocumentVO document = new DocumentVO();
     document.setIsPublic(false);
+    document.setDataflowId(1L);
     when(dataFlowControllerZuul.isBigDataflow(1L)).thenReturn(false);
     when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(document);
     when(documentService.getDocument(Mockito.any(), Mockito.any())).thenReturn(content);
     documentController.getDocument(1L, 1L, 1L);
     Mockito.verify(documentService, times(1)).getDocument(Mockito.any(), Mockito.any());
+  }
+
+  /**
+   * Builds a document that belongs to the given dataflow.
+   *
+   * @param dataflowId the dataflow id
+   * @return the document VO
+   */
+  private DocumentVO documentOfDataflow(Long dataflowId) {
+    DocumentVO document = new DocumentVO();
+    document.setDataflowId(dataflowId);
+    return document;
+  }
+
+  /**
+   * A document of another dataflow is not returned (VG-024).
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void getDocumentOfOtherDataflowNotFoundTest() throws EEAException {
+    DocumentVO document = new DocumentVO();
+    document.setDataflowId(8L);
+    when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(document);
+    try {
+      documentController.getDocument(4L, 5L, null);
+      Assert.fail("A document of another dataflow must not be returned");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+    }
+    Mockito.verify(documentService, Mockito.never()).getDocument(Mockito.any(), Mockito.any());
+    Mockito.verify(documentServiceDL, Mockito.never()).getDocumentDL(Mockito.any());
+  }
+
+  /**
+   * A document of another dataflow is not deleted (VG-025).
+   *
+   * @throws Exception the exception
+   */
+  @Test
+  public void deleteDocumentOfOtherDataflowNotFoundTest() throws Exception {
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("user");
+    DocumentVO document = new DocumentVO();
+    document.setDataflowId(8L);
+    when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(document);
+    try {
+      documentController.deleteDocument(6L, 5L, true);
+      Assert.fail("A document of another dataflow must not be deleted");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+    }
+    Mockito.verify(documentService, Mockito.never()).deleteDocument(Mockito.any(), Mockito.any(),
+        Mockito.any());
+    Mockito.verify(documentServiceDL, Mockito.never()).deleteDocumentDL(Mockito.any(),
+        Mockito.any());
+  }
+
+  /**
+   * A document of another dataflow is not updated (VG-026).
+   *
+   * @throws EEAException the EEA exception
+   * @throws IOException Signals that an I/O exception has occurred.
+   */
+  @Test
+  public void updateDocumentOfOtherDataflowNotFoundTest() throws EEAException, IOException {
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("user");
+    DocumentVO document = new DocumentVO();
+    document.setDataflowId(8L);
+    when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(document);
+    try {
+      documentController.updateDocument(null, 5L, "desc", "ES", 5L, true);
+      Assert.fail("A document of another dataflow must not be updated");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+    }
+    Mockito.verify(documentService, Mockito.never()).updateDocument(Mockito.any());
+    Mockito.verify(documentService, Mockito.never()).uploadDocument(Mockito.any(), Mockito.any(),
+        Mockito.any(), Mockito.any(), Mockito.any());
   }
 
 
@@ -395,7 +481,7 @@ public class DocumentControllerImplTest {
     when(dataFlowControllerZuul.isBigDataflow(1L)).thenReturn(false);
     Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
     Mockito.when(authentication.getName()).thenReturn("user");
-    when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(new DocumentVO());
+    when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(documentOfDataflow(1L));
     doThrow(new EEAException(EEAErrorMessage.DOCUMENT_UPLOAD_ERROR)).when(documentService)
         .deleteDocument(Mockito.any(), Mockito.any(), Mockito.any());
     documentController.deleteDocument(1L, 1L, null);
@@ -606,7 +692,7 @@ public class DocumentControllerImplTest {
 
     Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
     Mockito.when(authentication.getName()).thenReturn("user");
-    when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(new DocumentVO());
+    when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(documentOfDataflow(1L));
     doNothing().when(documentService).updateDocument(Mockito.any());
     documentController.updateDocument(null, 1L, "ES", "desc", 1L, true);
     Mockito.verify(documentService, times(1)).updateDocument(Mockito.any());
@@ -625,7 +711,7 @@ public class DocumentControllerImplTest {
 
     Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
     Mockito.when(authentication.getName()).thenReturn("user");
-    when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(new DocumentVO());
+    when(dataflowController.getDocumentInfoById(Mockito.any())).thenReturn(documentOfDataflow(1L));
     doNothing().when(documentService).updateDocument(Mockito.any());
     documentController.updateDocument(emptyFileMock, 1L, "ES", "desc", 1L, true);
     Mockito.verify(documentService, times(1)).updateDocument(Mockito.any());

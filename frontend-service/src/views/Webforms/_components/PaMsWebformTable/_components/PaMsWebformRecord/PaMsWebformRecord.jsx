@@ -446,7 +446,7 @@ export const PaMsWebformRecord = ({
                   className={styles.nonExistTable}
                   dangerouslySetInnerHTML={{
                     __html: TextUtils.parseText(resourcesContext.messages['tableIsNotCreated'], {
-                      tableName: element.name
+                      tableName: TextUtils.escapeHtml(element.name)
                     })
                   }}
                 />
@@ -457,7 +457,7 @@ export const PaMsWebformRecord = ({
                   className={styles.nonExistTable}
                   dangerouslySetInnerHTML={{
                     __html: TextUtils.parseText(resourcesContext.messages['mandatoryTableMessage'], {
-                      tableName: element.name
+                      tableName: TextUtils.escapeHtml(element.name)
                     })
                   }}
                 />

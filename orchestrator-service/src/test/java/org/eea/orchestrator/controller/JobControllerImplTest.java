@@ -3,6 +3,9 @@ package org.eea.orchestrator.controller;
 import org.eea.interfaces.controller.dataflow.DataFlowController.DataFlowControllerZuul;
 import org.eea.interfaces.controller.dataset.DatasetMetabaseController.DataSetMetabaseControllerZuul;
 import org.eea.interfaces.controller.recordstore.ProcessController.ProcessControllerZuul;
+import org.eea.interfaces.controller.ums.UserManagementController.UserManagementControllerZull;
+import org.eea.security.jwt.utils.EntityAccessService;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.eea.interfaces.vo.dataset.DataSetMetabaseVO;
 import org.eea.interfaces.vo.dataset.enums.DatasetTypeEnum;
 import org.eea.interfaces.vo.orchestrator.JobCanceledValidationTaskVO;
@@ -68,6 +71,12 @@ public class JobControllerImplTest {
 
     @Mock
     private JobUtils jobUtils;
+
+    @Mock
+    private UserManagementControllerZull userManagementControllerZull;
+
+    @Mock
+    private EntityAccessService entityAccessService;
 
     private static final Long JOB_ID = 1L;
 
@@ -342,5 +351,204 @@ public class JobControllerImplTest {
         assertNotNull(result);
         assertEquals(1, result.getTasksList().size());
         assertEquals(Long.valueOf(1), result.getTotalRecords());
+    }
+
+    private JobVO cancelTestJob(Long dataflowId, Long providerId, Long datasetId) {
+        JobVO job = new JobVO();
+        job.setId(1L);
+        job.setDataflowId(dataflowId);
+        job.setProviderId(providerId);
+        job.setDatasetId(datasetId);
+        return job;
+    }
+
+    private DataSetMetabaseVO cancelTestDataset(Long dataflowId, Long providerId) {
+        DataSetMetabaseVO dataset = new DataSetMetabaseVO();
+        dataset.setDataflowId(dataflowId);
+        dataset.setDataProviderId(providerId);
+        return dataset;
+    }
+
+    @Test
+    public void cancelJobOfDatasetTest() throws Exception {
+        when(jobService.findById(1L)).thenReturn(cancelTestJob(10L, 5L, 100L));
+        jobController.cancelJob(1L, 10L, 100L, null, null);
+        verify(jobService).cancelJob(1L, null, null);
+    }
+
+    @Test
+    public void cancelJobOfDataflowWithoutDatasetTest() throws Exception {
+        when(jobService.findById(1L)).thenReturn(cancelTestJob(10L, 5L, null));
+        jobController.cancelJob(1L, 10L, null, null, null);
+        verify(jobService).cancelJob(1L, null, null);
+    }
+
+    @Test
+    public void cancelReleaseJobWithDatasetOfSameProviderTest() throws Exception {
+        when(jobService.findById(1L)).thenReturn(cancelTestJob(10L, 5L, null));
+        when(dataSetMetabaseControllerZuul.findDatasetMetabaseById(100L)).thenReturn(cancelTestDataset(10L, 5L));
+        jobController.cancelJob(1L, 10L, 100L, null, true);
+        verify(jobService).cancelJob(1L, null, true);
+    }
+
+    @Test
+    public void cancelReleaseJobWithDatasetOfOtherProviderTest() throws Exception {
+        when(jobService.findById(1L)).thenReturn(cancelTestJob(10L, 5L, null));
+        when(dataSetMetabaseControllerZuul.findDatasetMetabaseById(100L)).thenReturn(cancelTestDataset(10L, 6L));
+        try {
+            jobController.cancelJob(1L, 10L, 100L, null, null);
+            fail();
+        } catch (ResponseStatusException e) {
+            assertEquals(403, e.getStatus().value());
+        }
+        verify(jobService, never()).cancelJob(any(), any(), any());
+    }
+
+    @Test
+    public void cancelJobOfOtherDataflowTest() throws Exception {
+        when(jobService.findById(1L)).thenReturn(cancelTestJob(20L, 5L, 100L));
+        try {
+            jobController.cancelJob(1L, 10L, null, null, null);
+            fail();
+        } catch (ResponseStatusException e) {
+            assertEquals(403, e.getStatus().value());
+        }
+        verify(jobService, never()).cancelJob(any(), any(), any());
+    }
+
+    @Test
+    public void cancelJobOfOtherDatasetTest() throws Exception {
+        when(jobService.findById(1L)).thenReturn(cancelTestJob(10L, 5L, 200L));
+        try {
+            jobController.cancelJob(1L, 10L, 100L, null, null);
+            fail();
+        } catch (ResponseStatusException e) {
+            assertEquals(403, e.getStatus().value());
+        }
+        verify(jobService, never()).cancelJob(any(), any(), any());
+    }
+
+    @Test
+    public void cancelJobNotFoundTest() throws Exception {
+        when(jobService.findById(1L)).thenReturn(null);
+        try {
+            jobController.cancelJob(1L, 10L, null, null, null);
+            fail();
+        } catch (ResponseStatusException e) {
+            assertEquals(404, e.getStatus().value());
+        }
+        verify(jobService, never()).cancelJob(any(), any(), any());
+    }
+
+    private void authenticateReleaseUser(String... authorities) {
+        List<SimpleGrantedAuthority> granted = new ArrayList<>();
+        for (String authority : authorities) {
+            granted.add(new SimpleGrantedAuthority(authority));
+        }
+        UsernamePasswordAuthenticationToken auth =
+                new UsernamePasswordAuthenticationToken("user", "token", granted);
+        Map<String, String> details = new HashMap<>();
+        details.put("userId", "user");
+        auth.setDetails(details);
+        SecurityContextHolder.getContext().setAuthentication(auth);
+    }
+
+    @Test
+    public void addReleaseJobLeadReporterOfProviderTest() {
+        authenticateReleaseUser("ROLE_DATASET-101-LEAD_REPORTER");
+        when(dataSetMetabaseControllerZuul.getDatasetIdsByDataflowIdAndDataProviderId(10L, 5L)).thenReturn(Arrays.asList(100L, 101L));
+        when(jobService.checkEligibilityOfJob(any(), any(), any(), any(), anyBoolean(), any())).thenReturn(JobStatusEnum.QUEUED);
+        jobController.addReleaseJob(10L, 5L, false, true, false, false);
+        verify(jobService).addJob(eq(10L), eq(5L), isNull(), anyMap(), eq(JobTypeEnum.VALIDATION), eq(JobStatusEnum.QUEUED), eq(true), isNull(), any(), isNull(), isNull());
+    }
+
+    @Test
+    public void addReleaseJobAdminTest() {
+        authenticateReleaseUser("ROLE_ADMIN");
+        when(dataSetMetabaseControllerZuul.getDatasetIdsByDataflowIdAndDataProviderId(10L, 5L)).thenReturn(Arrays.asList(100L));
+        when(jobService.checkEligibilityOfJob(any(), any(), any(), any(), anyBoolean(), any())).thenReturn(JobStatusEnum.QUEUED);
+        jobController.addReleaseJob(10L, 5L, false, true, false, false);
+        verify(jobService).addJob(eq(10L), eq(5L), isNull(), anyMap(), eq(JobTypeEnum.VALIDATION), eq(JobStatusEnum.QUEUED), eq(true), isNull(), any(), isNull(), isNull());
+    }
+
+    @Test
+    public void addReleaseJobLeadReporterOfOtherProviderTest() {
+        authenticateReleaseUser("ROLE_DATAFLOW-10-LEAD_REPORTER", "ROLE_DATASET-200-LEAD_REPORTER");
+        when(dataSetMetabaseControllerZuul.getDatasetIdsByDataflowIdAndDataProviderId(10L, 5L)).thenReturn(Arrays.asList(100L, 101L));
+        when(userManagementControllerZull.getResourcesByUser()).thenReturn(new ArrayList<>());
+        try {
+            jobController.addReleaseJob(10L, 5L, false, true, false, false);
+            fail();
+        } catch (ResponseStatusException e) {
+            assertEquals(403, e.getStatus().value());
+        }
+        verify(jobService, never()).checkEligibilityOfJob(any(), any(), any(), any(), anyBoolean(), any());
+        verify(jobService, never()).addJob(any(), any(), any(), any(), any(), any(), anyBoolean(), any(), any(), any(), any());
+        verify(jobService, never()).releaseReleaseRefusedNotification(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    public void addReleaseJobNoDatasetsTest() {
+        authenticateReleaseUser("ROLE_DATAFLOW-10-LEAD_REPORTER");
+        when(dataSetMetabaseControllerZuul.getDatasetIdsByDataflowIdAndDataProviderId(10L, 5L)).thenReturn(new ArrayList<>());
+        try {
+            jobController.addReleaseJob(10L, 5L, false, true, false, false);
+            fail();
+        } catch (ResponseStatusException e) {
+            assertEquals(403, e.getStatus().value());
+        }
+        verify(jobService, never()).addJob(any(), any(), any(), any(), any(), any(), anyBoolean(), any(), any(), any(), any());
+    }
+
+    private JobVO stuckImportJob(String creator) {
+        JobVO job = new JobVO();
+        job.setId(1L);
+        job.setJobType(JobTypeEnum.IMPORT);
+        job.setJobStatus(JobStatusEnum.QUEUED);
+        job.setCreatorUsername(creator);
+        return job;
+    }
+
+    @Test
+    public void handleStuckImportJobByCreatorTest() throws Exception {
+        authenticateReleaseUser();
+        when(jobService.findById(1L)).thenReturn(stuckImportJob("user"));
+        jobController.handleStuckImportJob(1L, "error");
+        verify(jobService).updateJobStatus(1L, JobStatusEnum.FAILED);
+    }
+
+    @Test
+    public void handleStuckImportJobByAdminTest() throws Exception {
+        authenticateReleaseUser("ROLE_ADMIN");
+        when(jobService.findById(1L)).thenReturn(stuckImportJob("other"));
+        jobController.handleStuckImportJob(1L, "error");
+        verify(jobService).updateJobStatus(1L, JobStatusEnum.FAILED);
+    }
+
+    @Test
+    public void handleStuckImportJobOfOtherUserTest() throws Exception {
+        authenticateReleaseUser("ROLE_DATAFLOW-10-DATA_CUSTODIAN");
+        when(jobService.findById(1L)).thenReturn(stuckImportJob("other"));
+        try {
+            jobController.handleStuckImportJob(1L, "error");
+            fail();
+        } catch (ResponseStatusException e) {
+            assertEquals(403, e.getStatus().value());
+        }
+        verify(jobService, never()).updateJobStatus(any(), any());
+        verify(jobService, never()).updateJobInfo(any(), any(), any(), any());
+    }
+
+    @Test
+    public void handleStuckImportJobNotFoundTest() throws Exception {
+        authenticateReleaseUser();
+        when(jobService.findById(1L)).thenReturn(null);
+        try {
+            jobController.handleStuckImportJob(1L, "error");
+            fail();
+        } catch (ResponseStatusException e) {
+            assertEquals(404, e.getStatus().value());
+        }
+        verify(jobService, never()).updateJobStatus(any(), any());
     }
 }

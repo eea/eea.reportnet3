@@ -452,6 +452,87 @@ public class CollaborationServiceImplTest {
     }
   }
 
+  private Message messageOf(Long dataflowId, Long providerId) {
+    Message message = new Message();
+    message.setId(2L);
+    message.setDataflowId(dataflowId);
+    message.setProviderId(providerId);
+    message.setContent("file.pdf");
+    message.setType(MessageTypeEnum.ATTACHMENT);
+    return message;
+  }
+
+  @Test
+  public void getAuthorizedMessageReporterOwnProviderTest() throws EEAException {
+    Message message = messageOf(1L, 2L);
+    when(messageRepository.findById(2L)).thenReturn(Optional.of(message));
+    when(dataSetMetabaseControllerZuul.getDatasetIdsByDataflowIdAndDataProviderId(1L, 2L))
+        .thenReturn(Arrays.asList(5L));
+    Collection<SimpleGrantedAuthority> authorities = new HashSet<>();
+    authorities.add(
+        new SimpleGrantedAuthority(ObjectAccessRoleEnum.DATAFLOW_LEAD_REPORTER.getAccessRole(1L)));
+    authorities.add(
+        new SimpleGrantedAuthority(ObjectAccessRoleEnum.DATASET_LEAD_REPORTER.getAccessRole(5L)));
+    when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.doReturn(authorities).when(authentication).getAuthorities();
+    Assert.assertSame(message, collaborationServiceImpl.getAuthorizedMessage(1L, 2L));
+  }
+
+  @Test
+  public void getAuthorizedMessageCustodianTest() throws EEAException {
+    Message message = messageOf(1L, 7L);
+    when(messageRepository.findById(2L)).thenReturn(Optional.of(message));
+    when(dataSetMetabaseControllerZuul.getDatasetIdsByDataflowIdAndDataProviderId(1L, 7L))
+        .thenReturn(Arrays.asList(9L));
+    Collection<SimpleGrantedAuthority> authorities = new HashSet<>();
+    authorities.add(
+        new SimpleGrantedAuthority(ObjectAccessRoleEnum.DATAFLOW_CUSTODIAN.getAccessRole(1L)));
+    when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.doReturn(authorities).when(authentication).getAuthorities();
+    Assert.assertSame(message, collaborationServiceImpl.getAuthorizedMessage(1L, 2L));
+  }
+
+  @Test(expected = EEAForbiddenException.class)
+  public void getAuthorizedMessageOfOtherProviderForbiddenTest() throws EEAException {
+    // The user reports for provider 2 (dataset 5); the message was sent to provider 7 (dataset 9)
+    when(messageRepository.findById(2L)).thenReturn(Optional.of(messageOf(1L, 7L)));
+    when(dataSetMetabaseControllerZuul.getDatasetIdsByDataflowIdAndDataProviderId(1L, 7L))
+        .thenReturn(Arrays.asList(9L));
+    Collection<SimpleGrantedAuthority> authorities = new HashSet<>();
+    authorities.add(
+        new SimpleGrantedAuthority(ObjectAccessRoleEnum.DATAFLOW_LEAD_REPORTER.getAccessRole(1L)));
+    authorities.add(
+        new SimpleGrantedAuthority(ObjectAccessRoleEnum.DATASET_LEAD_REPORTER.getAccessRole(5L)));
+    when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.doReturn(authorities).when(authentication).getAuthorities();
+    collaborationServiceImpl.getAuthorizedMessage(1L, 2L);
+  }
+
+  @Test
+  public void getAuthorizedMessageOfOtherDataflowNotFoundTest() {
+    when(messageRepository.findById(2L)).thenReturn(Optional.of(messageOf(1L, 2L)));
+    try {
+      collaborationServiceImpl.getAuthorizedMessage(5L, 2L);
+      Assert.fail("Expected EEAException");
+    } catch (EEAException e) {
+      Assert.assertFalse(e instanceof EEAForbiddenException);
+      Assert.assertEquals(EEAErrorMessage.MESSAGE_INCORRECT_ID, e.getMessage());
+    }
+    Mockito.verify(dataSetMetabaseControllerZuul, Mockito.never())
+        .getDatasetIdsByDataflowIdAndDataProviderId(Mockito.anyLong(), Mockito.anyLong());
+  }
+
+  @Test
+  public void getAuthorizedMessageNotFoundTest() {
+    when(messageRepository.findById(2L)).thenReturn(Optional.empty());
+    try {
+      collaborationServiceImpl.getAuthorizedMessage(1L, 2L);
+      Assert.fail("Expected EEAException");
+    } catch (EEAException e) {
+      Assert.assertEquals(EEAErrorMessage.MESSAGE_INCORRECT_ID, e.getMessage());
+    }
+  }
+
   @Test
   public void findMessagesReadTest() throws EEAException {
     Page<Message> pageResponse = Mockito.mock(Page.class);

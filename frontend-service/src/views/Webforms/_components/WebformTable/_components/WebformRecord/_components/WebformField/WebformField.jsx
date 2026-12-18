@@ -919,7 +919,9 @@ export const WebformField = ({
             <span
               className={styles.nonExistField}
               dangerouslySetInnerHTML={{
-                __html: TextUtils.parseText(resourcesContext.messages['fieldIsNotCreated'], { fieldName: field.name })
+                __html: TextUtils.parseText(resourcesContext.messages['fieldIsNotCreated'], {
+                  fieldName: TextUtils.escapeHtml(field.name)
+                })
               }}
             />
           </div>

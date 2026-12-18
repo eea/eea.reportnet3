@@ -218,9 +218,7 @@ public class DocumentControllerImpl implements DocumentController {
               example = "0") @RequestParam(value = "providerId", required = false) final Long providerId) {
     try {
       DocumentVO document = dataflowController.getDocumentInfoById(documentId);
-      if (document == null) {
-        throw new ResponseStatusException(HttpStatus.NOT_FOUND, EEAErrorMessage.DOCUMENT_NOT_FOUND);
-      }
+      checkDocumentBelongsToDataflow(document, documentId, dataflowId);
       FileResponse file;
       Boolean isBigDataflow = dataFlowControllerZuul.isBigDataflow(dataflowId);
       if(BooleanUtils.isTrue(isBigDataflow) && BooleanUtils.isTrue(document.getIsBigData())){
@@ -351,9 +349,7 @@ public class DocumentControllerImpl implements DocumentController {
         SecurityContextHolder.getContext().getAuthentication().getName());
     try {
       DocumentVO document = dataflowController.getDocumentInfoById(documentId);
-      if (document == null) {
-        throw new ResponseStatusException(HttpStatus.NOT_FOUND, EEAErrorMessage.DOCUMENT_NOT_FOUND);
-      }
+      checkDocumentBelongsToDataflow(document, documentId, dataflowId);
       LOG.info("Deleting document with id {} for dataflowId {}", documentId, dataflowId);
       Boolean isBigDataflow = dataFlowControllerZuul.isBigDataflow(dataflowId);
       if(BooleanUtils.isTrue(isBigDataflow) && BooleanUtils.isTrue(document.getIsBigData())){
@@ -453,6 +449,7 @@ public class DocumentControllerImpl implements DocumentController {
     }
     try {
       DocumentVO documentVO = dataflowController.getDocumentInfoById(idDocument);
+      checkDocumentBelongsToDataflow(documentVO, idDocument, dataflowId);
       documentVO.setDataflowId(dataflowId);
       if (StringUtils.isNotBlank(description)) {
         documentVO.setDescription(description);
@@ -900,5 +897,26 @@ public class DocumentControllerImpl implements DocumentController {
     }
   }
 
+  /**
+   * Checks that the document exists and belongs to the dataflow of the request. The role check
+   * (PreAuthorize) is done on the dataflow of the request, so a document of another dataflow must
+   * not be served, changed or deleted through it. It is answered as not found, so its existence is
+   * not revealed.
+   *
+   * @param document the document loaded by id
+   * @param documentId the requested document id
+   * @param dataflowId the dataflow id of the request
+   */
+  private void checkDocumentBelongsToDataflow(DocumentVO document, Long documentId,
+      Long dataflowId) {
+    if (document == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, EEAErrorMessage.DOCUMENT_NOT_FOUND);
+    }
+    if (dataflowId == null || !dataflowId.equals(document.getDataflowId())) {
+      LOG.warn("Document {} of dataflowId {} requested through dataflowId {}. Access denied.",
+          documentId, document.getDataflowId(), dataflowId);
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, EEAErrorMessage.DOCUMENT_NOT_FOUND);
+    }
+  }
 
 }

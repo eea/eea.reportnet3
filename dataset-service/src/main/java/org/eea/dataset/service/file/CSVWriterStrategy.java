@@ -26,6 +26,7 @@ import org.eea.interfaces.vo.dataset.schemas.FieldSchemaVO;
 import org.eea.interfaces.vo.dataset.schemas.TableSchemaVO;
 import org.eea.multitenancy.TenantResolver;
 import org.eea.utils.LiteralConstants;
+import org.eea.utils.UtilityClass;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -332,11 +333,9 @@ public class CSVWriterStrategy implements WriterStrategy {
           for (FieldVO field : fields) {
             if (null != field.getIdFieldSchema()) {
               Integer index = indexMap.get(field.getIdFieldSchema());
-              fieldsToWrite[index] =
-                  field.getValue().startsWith("=") ? " " + field.getValue() : field.getValue();
+              fieldsToWrite[index] = UtilityClass.neutraliseCsvFormula(field.getValue());
             } else {
-              unknownColumns.add(
-                  field.getValue().startsWith("=") ? " " + field.getValue() : field.getValue());
+              unknownColumns.add(UtilityClass.neutraliseCsvFormula(field.getValue()));
             }
           }
         }

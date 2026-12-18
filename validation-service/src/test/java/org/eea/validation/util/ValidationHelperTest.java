@@ -365,7 +365,143 @@ public class ValidationHelperTest {
         .findReferenceDatasetByDataflowId(Mockito.any());
 
   }
-
+  
+  /**
+   * Execute validation uppercase reference refreshed: an enabled SQL rule that reads a
+   * reference dataset in upper case (DATASET_23) gets the materialized views of that dataset
+   * refreshed.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void executeValidationUppercaseReferenceRefreshed()
+          throws EEAException, VerificationException {
+    Rule rule = new Rule();
+    rule.setSqlSentence("SELECT * FROM DATASET_23.t1");
+    rule.setEnabled(true);
+    mockExecuteValidationWithSqlRules(List.of(rule));
+    ReferenceDatasetVO reference = new ReferenceDatasetVO();
+    reference.setId(23L);
+    reference.setDatasetSchema("5cf0e9b3b793310e9ceca191");
+    Mockito.when(referenceDatasetControllerZuul.findReferenceDatasetByDataflowId(1L))
+            .thenReturn(List.of(reference));
+    Mockito.when(datasetMetabaseControllerZuul.findDatasetSchemaIdById(23L))
+            .thenReturn("5cf0e9b3b793310e9ceca191");
+    
+    validationHelper.executeValidation(1L, "1", false, true);
+    
+    Mockito.verify(kafkaSenderUtils, Mockito.times(1))
+            .releaseKafkaEvent(EventType.REFRESH_MATERIALIZED_VIEW_EVENT, refreshValues(23L));
+  }
+  
+  /**
+   * Execute validation dataset text not reference: "dataset_" inside an alias of an enabled
+   * SQL rule is no dataset reference, so only the dataset the rule reads gets refreshed.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void executeValidationDatasetTextNotReference()
+          throws EEAException, VerificationException {
+    Rule rule = new Rule();
+    rule.setSqlSentence("SELECT count(*) AS my_dataset_count FROM dataset_1.t1");
+    rule.setEnabled(true);
+    mockExecuteValidationWithSqlRules(List.of(rule));
+    
+    validationHelper.executeValidation(1L, "1", false, true);
+    
+    Mockito.verify(kafkaSenderUtils, Mockito.times(1))
+            .releaseKafkaEvent(EventType.REFRESH_MATERIALIZED_VIEW_EVENT, refreshValues(1L));
+  }
+  
+  /**
+   * Execute validation rules without reference: SQL rules that are blank, that read no
+   * dataset_<id> (only "dataset_" text in an alias) or that are disabled get no materialized
+   * views refreshed.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void executeValidationRulesWithoutReference() throws EEAException, VerificationException {
+    Rule blankRule = new Rule();
+    blankRule.setSqlSentence(" ");
+    blankRule.setEnabled(true);
+    Rule textRule = new Rule();
+    textRule.setSqlSentence("SELECT count(*) AS my_dataset_count FROM table_value");
+    textRule.setEnabled(true);
+    Rule disabledRule = new Rule();
+    disabledRule.setSqlSentence("SELECT * FROM dataset_1.t1");
+    disabledRule.setEnabled(false);
+    mockExecuteValidationWithSqlRules(List.of(blankRule, textRule, disabledRule));
+    
+    validationHelper.executeValidation(1L, "1", false, true);
+    
+    Mockito.verify(kafkaSenderUtils, Mockito.times(1))
+            .releaseKafkaEvent(EventType.REFRESH_MATERIALIZED_VIEW_EVENT, refreshValues());
+    Mockito.verify(datasetMetabaseControllerZuul, Mockito.never())
+            .findDatasetSchemaIdById(Mockito.anyLong());
+  }
+  
+  /**
+   * Execute validation dataset id too long: an enabled SQL rule whose dataset_<id> is no valid
+   * number stops the validation before the materialized views are refreshed.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test(expected = NumberFormatException.class)
+  public void executeValidationDatasetIdTooLong() throws EEAException, VerificationException {
+    Rule rule = new Rule();
+    rule.setSqlSentence("SELECT * FROM dataset_99999999999999999999.t1");
+    rule.setEnabled(true);
+    mockExecuteValidationWithSqlRules(List.of(rule));
+    
+    validationHelper.executeValidation(1L, "1", false, true);
+  }
+  
+  /**
+   * Mocks what executeValidation of dataset 1 (dataflow 1, process "1") needs to reach the
+   * refresh of the materialized views, with the given rules as its SQL rules.
+   *
+   * @param rules the rules
+   */
+  private void mockExecuteValidationWithSqlRules(List<Rule> rules) throws VerificationException {
+    DataSetMetabaseVO datasetMetabase = new DataSetMetabaseVO();
+    datasetMetabase.setId(1L);
+    datasetMetabase.setDatasetSchema("5cf0e9b3b793310e9ceca190");
+    datasetMetabase.setDataflowId(1L);
+    Mockito.when(datasetMetabaseControllerZuul.findDatasetMetabaseById(1L))
+            .thenReturn(datasetMetabase);
+    ProcessVO processVO = new ProcessVO();
+    processVO.setUser("test");
+    Mockito.when(processControllerZuul.findById("1")).thenReturn(processVO);
+    Mockito
+            .when(processControllerZuul.updateProcess(Mockito.anyLong(), Mockito.anyLong(),
+                    Mockito.any(ProcessStatusEnum.class), Mockito.any(ProcessTypeEnum.class),
+                    anyString(), anyString(), Mockito.anyInt(), Mockito.anyBoolean()))
+            .thenReturn(true);
+    Mockito.when(rulesRepository.findSqlRules(Mockito.any())).thenReturn(rules);
+    Mockito.when(rulesRepository.findSqlRulesEnabled(Mockito.any())).thenReturn(rules);
+    Mockito.when(datasetSchemaControllerZuul.getTableSchemasIds(any(), any(), any()))
+            .thenReturn(new ArrayList<>());
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getCredentials()).thenReturn("Bearer test-cache-key");
+    Mockito.when(jwtTokenProvider.retrieveToken("test-cache-key")).thenReturn(new TokenDataVO());
+  }
+  
+  /**
+   * The values of the refresh event that executeValidation of dataset 1 (process "1") sends.
+   *
+   * @param datasetsToRefresh the datasets whose materialized views get refreshed
+   * @return the values
+   */
+  private Map<String, Object> refreshValues(Long... datasetsToRefresh) {
+    Map<String, Object> values = new HashMap<>();
+    values.put("dataset_id", 1L);
+    values.put("released", false);
+    values.put("referencesToRefresh", List.of(datasetsToRefresh));
+    values.put("processId", "1");
+    return values;
+  }
 
   /**
    * Process validation exceding maximum parallelism.

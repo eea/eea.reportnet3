@@ -1,8 +1,10 @@
 package org.eea.validation.util;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.mockito.Mockito.times;
 import java.io.FileNotFoundException;
+import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.List;
 import org.bson.Document;
@@ -12,6 +14,7 @@ import org.eea.interfaces.controller.dataset.DatasetMetabaseController;
 import org.eea.interfaces.vo.dataset.DataSetMetabaseVO;
 import org.eea.interfaces.vo.dataset.enums.DataType;
 import org.eea.interfaces.vo.dataset.enums.EntityTypeEnum;
+import org.eea.kafka.domain.EventType;
 import org.eea.kafka.utils.KafkaSenderUtils;
 import org.eea.validation.persistence.repository.RulesRepository;
 import org.eea.validation.persistence.repository.SchemasRepository;
@@ -23,12 +26,14 @@ import org.eea.validation.persistence.schemas.TableSchema;
 import org.eea.validation.persistence.schemas.rule.Rule;
 import org.eea.validation.persistence.schemas.rule.RulesSchema;
 import org.eea.validation.service.RuleExpressionService;
+import org.eea.validation.service.impl.RuleExpressionServiceImpl;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
+import org.mockito.Spy;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -50,8 +55,9 @@ public class KieBaseManagerTest {
   @Mock
   private KafkaSenderUtils kafkaSenderUtils;
 
-  @Mock
-  private RuleExpressionService ruleExpressionService;
+  /** The real parser, so stored conditions are checked as in production (VG-036). */
+  @Spy
+  private RuleExpressionService ruleExpressionService = realRuleExpressionService();
 
   private DataSetSchema datasetSchema;
   private ObjectId id;
@@ -59,6 +65,18 @@ public class KieBaseManagerTest {
   private SecurityContext securityContext;
 
   private Authentication authentication;
+
+  private static RuleExpressionService realRuleExpressionService() {
+    try {
+      Constructor<RuleExpressionServiceImpl> constructor =
+          RuleExpressionServiceImpl.class.getDeclaredConstructor();
+      // the constructor is private
+      constructor.setAccessible(true);
+      return constructor.newInstance();
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
 
   @Before
   public void initMocks() {
@@ -176,6 +194,63 @@ public class KieBaseManagerTest {
     Mockito.when(schemasRepository.findFieldSchema(Mockito.any(), Mockito.any()))
         .thenReturn(fieldDocument);
     assertNotNull(kieBaseManager.reloadRules(1L, id.toString(), null));
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void testReloadRulesStopsOnRejectedCondition() throws FileNotFoundException {
+    List<String> thenCondition = new ArrayList<>();
+    thenCondition.add("message");
+    thenCondition.add("ERROR");
+    Rule validRule = new Rule();
+    validRule.setType(EntityTypeEnum.FIELD);
+    validRule.setReferenceId(id);
+    validRule.setRuleId(new ObjectId());
+    validRule.setThenCondition(thenCondition);
+    validRule.setShortCode("FT01");
+    validRule.setWhenCondition("isBlank(value)");
+    Rule injectedRule = new Rule();
+    injectedRule.setType(EntityTypeEnum.FIELD);
+    injectedRule.setReferenceId(id);
+    injectedRule.setRuleId(new ObjectId());
+    injectedRule.setThenCondition(thenCondition);
+    injectedRule.setShortCode("FT02");
+    injectedRule.setWhenCondition("isBlank(value) || java.lang.System.exit(0) == null");
+    List<Rule> rules = new ArrayList<>();
+    rules.add(validRule);
+    rules.add(injectedRule);
+    RulesSchema schemaRules = new RulesSchema();
+    schemaRules.setRules(rules);
+    Mockito.when(rulesRepository.getActiveAndVerifiedRules(Mockito.any())).thenReturn(schemaRules);
+    Mockito.when(schemasRepository.findByIdDataSetSchema(Mockito.any())).thenReturn(datasetSchema);
+
+    // the whole validation stops, as it does when a rule does not compile
+    kieBaseManager.reloadRules(1L, id.toString(), null);
+  }
+
+  @Test
+  public void testValidateRuleRejectsInjectedTableCondition() throws EEAException {
+    Rule rule = new Rule();
+    List<String> thenCondition = new ArrayList<>();
+    thenCondition.add("message");
+    thenCondition.add("ERROR");
+    rule.setType(EntityTypeEnum.TABLE);
+    rule.setReferenceId(id);
+    rule.setRuleId(id);
+    rule.setShortCode("TB01");
+    rule.setThenCondition(thenCondition);
+    rule.setVerified(true);
+    rule.setEnabled(true);
+    rule.setWhenCondition("isTableEmpty(this) || java.lang.System.exit(0) == null");
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("name");
+
+    kieBaseManager.validateRule(id.toString(), rule);
+
+    assertFalse(rule.getVerified());
+    assertFalse(rule.isEnabled());
+    Mockito.verify(rulesRepository, times(1)).updateRule(Mockito.any(), Mockito.eq(rule));
+    Mockito.verify(kafkaSenderUtils, times(1)).releaseNotificableKafkaEvent(
+        Mockito.eq(EventType.INVALIDATED_QC_RULE_EVENT), Mockito.any(), Mockito.any());
   }
 
   @Test

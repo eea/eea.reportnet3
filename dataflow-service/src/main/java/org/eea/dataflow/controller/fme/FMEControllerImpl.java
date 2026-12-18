@@ -3,10 +3,12 @@ package org.eea.dataflow.controller.fme;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
+import org.apache.commons.io.FilenameUtils;
 import org.eea.dataflow.integration.executor.fme.service.FMECommunicationService;
 import org.eea.dataflow.integration.utils.StreamingUtil;
 import org.eea.dataflow.persistence.domain.FMEJob;
 import org.eea.dataflow.service.IntegrationService;
+import org.eea.exception.EEAErrorMessage;
 import org.eea.exception.EEAForbiddenException;
 import org.eea.exception.EEAUnauthorizedException;
 import org.eea.interfaces.controller.dataflow.integration.fme.FMEController;
@@ -132,16 +134,16 @@ public class FMEControllerImpl implements FMEController {
   public void operationFinished(@ApiParam(value = "FME Operation info",
       type = "Object") @RequestBody FMEOperationInfoVO fmeOperationInfoVO) {
 
-    Exception exception = null;
-    HttpStatus httpStatus = null;
-    Map<String, Object> lockCriteria = new HashMap<>();
-    lockCriteria.put(LiteralConstants.SIGNATURE,
-        LockSignature.EXECUTE_EXTERNAL_INTEGRATION.getValue());
-    lockCriteria.put(LiteralConstants.DATASETID, fmeOperationInfoVO.getDatasetId());
-
     try {
       FMEJob fmeJob = fmeCommunicationService.authenticateAndAuthorize(
           fmeOperationInfoVO.getApiKey(), fmeOperationInfoVO.getRn3JobId());
+      // The callback may only act on the dataset of its own FME job
+      Long jobDatasetId = fmeJob.getDatasetId();
+      if (null == jobDatasetId || !jobDatasetId.equals(fmeOperationInfoVO.getDatasetId())) {
+        LOG.error("FME callback for datasetId {} does not match the datasetId {} of rn3JobId {}",
+            fmeOperationInfoVO.getDatasetId(), jobDatasetId, fmeOperationInfoVO.getRn3JobId());
+        throw new EEAForbiddenException(EEAErrorMessage.FORBIDDEN);
+      }
       LOG.info("FME endpoint /operationFinished has been called for fmeJobId {} with status number {} ", fmeJob.getJobId(), fmeOperationInfoVO.getStatusNumber());
       fmeCommunicationService.releaseNotifications(fmeJob, fmeOperationInfoVO.getStatusNumber(),
           fmeOperationInfoVO.isNotificationRequired());
@@ -149,24 +151,22 @@ public class FMEControllerImpl implements FMEController {
       if(fmeJob.getOperation() == IntegrationOperationTypeEnum.IMPORT) {
         updateFailedJobAndProcessStatus(fmeJob.getJobId(), fmeOperationInfoVO.getStatusNumber());
       }
+      // Locks are released only for a verified callback, on the job's own dataset
+      Map<String, Object> lockCriteria = new HashMap<>();
+      lockCriteria.put(LiteralConstants.SIGNATURE,
+          LockSignature.EXECUTE_EXTERNAL_INTEGRATION.getValue());
+      lockCriteria.put(LiteralConstants.DATASETID, jobDatasetId);
+      lockService.removeLockByCriteria(lockCriteria);
+      integrationService.releaseLocks(jobDatasetId);
     } catch (EEAForbiddenException e) {
-      exception = e;
-      httpStatus = HttpStatus.FORBIDDEN;
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage(), e);
     } catch (EEAUnauthorizedException e) {
-      exception = e;
-      httpStatus = HttpStatus.UNAUTHORIZED;
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, e.getMessage(), e);
     } catch(Exception e){
       Long datasetId = (fmeOperationInfoVO != null) ? fmeOperationInfoVO.getDatasetId() : null;
       Long rn3JobId = (fmeOperationInfoVO != null) ? fmeOperationInfoVO.getRn3JobId() : null;
       LOG.error("Unexpected error! Could not notify a FME Operation finished for datasetId {} and rn3JobId {} Message: {}", datasetId, rn3JobId, e.getMessage());
       throw e;
-    }
-
-    lockService.removeLockByCriteria(lockCriteria);
-    integrationService.releaseLocks(fmeOperationInfoVO.getDatasetId());
-
-    if (null != exception) {
-      throw new ResponseStatusException(httpStatus, exception.getMessage(), exception);
     }
   }
 
@@ -217,6 +217,14 @@ public class FMEControllerImpl implements FMEController {
       @RequestParam("datasetId") Long datasetId,
       @RequestParam(value = "providerId", required = false) Long providerId,
       @RequestParam("fileName") String fileName) {
+    
+    // Only a plain file name: the file must stay in the ExportFiles folder of the authorized dataset
+    if (fileName.isBlank() || !fileName.equals(FilenameUtils.getName(fileName))
+            || ".".equals(fileName) || "..".equals(fileName)) {
+      LOG.error("Invalid export file name {} for datasetId {} and providerId {}", fileName,
+              datasetId, providerId);
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid file name");
+    }
 
     LOG.info("Downloading exported fme file {} for datasetId {} and providerId {}", fileName, datasetId, providerId);
     StreamingResponseBody stream = out -> {

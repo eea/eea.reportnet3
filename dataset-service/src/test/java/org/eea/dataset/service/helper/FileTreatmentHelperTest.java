@@ -22,12 +22,15 @@ import java.util.Optional;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 import org.apache.commons.io.FileUtils;
 import org.bson.types.ObjectId;
 import org.eea.dataset.controller.EEAMockMultipartFile;
 import org.eea.dataset.exception.InvalidFileException;
+import org.eea.dataset.exception.ZipLimitExceededException;
 import org.eea.dataset.mapper.DataSetMapper;
 import org.eea.dataset.persistence.data.domain.AttachmentValue;
 import org.eea.dataset.persistence.data.domain.DatasetValue;
@@ -56,6 +59,7 @@ import org.eea.dataset.persistence.schemas.repository.SchemasRepository;
 import org.eea.dataset.persistence.schemas.repository.UniqueConstraintRepository;
 import org.eea.dataset.service.DatasetMetabaseService;
 import org.eea.dataset.service.DatasetService;
+import org.eea.dataset.service.file.BoundedZipInputStream;
 import org.eea.dataset.service.file.FileParseContextImpl;
 import org.eea.dataset.service.file.FileParserFactory;
 import org.eea.dataset.service.file.interfaces.IFileExportContext;
@@ -1157,6 +1161,38 @@ public class FileTreatmentHelperTest {
   /**
    * After tests.
    */
+  /** A normal-import ZIP that unzips over the limit fails and leaves no unzipped CSV on disk. */
+  @Test
+  public void unzipAndStoreOverLimitDeletesUnzippedFilesTest() throws Exception {
+    File folder = java.nio.file.Files.createTempDirectory("zip-limit").toFile();
+    try {
+      when(datasetService.getMimetype("t1.csv")).thenReturn("csv");
+      when(datasetService.getMimetype("t2.csv")).thenReturn("csv");
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      try (ZipOutputStream out = new ZipOutputStream(bytes)) {
+        out.putNextEntry(new ZipEntry("t1.csv"));
+        out.write(new byte[600]);
+        out.closeEntry();
+        out.putNextEntry(new ZipEntry("t2.csv"));
+        out.write(new byte[600]);
+        out.closeEntry();
+      }
+
+      try (ZipInputStream zip = new BoundedZipInputStream(
+          new java.io.ByteArrayInputStream(bytes.toByteArray()), 100, 10000, 1000)) {
+        ReflectionTestUtils.invokeMethod(fileTreatmentHelper, "unzipAndStore", folder,
+            folder.getCanonicalPath(), zip);
+        Assert.fail("ZIP limit not applied");
+      } catch (UndeclaredThrowableException e) {
+        assertTrue(e.getCause() instanceof ZipLimitExceededException);
+      }
+
+      assertEquals(0, folder.listFiles().length);
+    } finally {
+      FileUtils.deleteDirectory(folder);
+    }
+  }
+
   @After
   public void afterTests() {
     File fileDataset = new File("./dataset-1");

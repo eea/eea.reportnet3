@@ -88,6 +88,18 @@ public interface CollaborationService {
    */
   Message getMessage(Long message) throws EEAException;
 
+  /**
+   * Gets a message only if it belongs to the given dataflow and the current user may see its
+   * provider's feedback.
+   *
+   * @param dataflowId the dataflow id from the request
+   * @param messageId the message id
+   * @return the message
+   * @throws EEAForbiddenException if the user may not see the message's provider
+   * @throws EEAException if the message does not exist or belongs to another dataflow
+   */
+  Message getAuthorizedMessage(Long dataflowId, Long messageId) throws EEAException;
+
 
   /**
    * Gets the message attachment.

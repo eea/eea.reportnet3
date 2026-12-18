@@ -238,7 +238,34 @@ public class CollaborationControllerImplTest {
   public void deleteMessageTest() throws EEAException {
     Mockito.doNothing().when(collaborationService).deleteMessage(Mockito.anyLong());
     collaborationControllerImpl.deleteMessage(1L, 1L, 1L);
+    Mockito.verify(collaborationService, times(1)).getAuthorizedMessage(1L, 1L);
     Mockito.verify(collaborationService, times(1)).deleteMessage(1L);
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void deleteMessageOfOtherDataflowNotFoundTest() throws EEAException {
+    Mockito.when(collaborationService.getAuthorizedMessage(5L, 1L))
+        .thenThrow(new EEAException("Message Id incorrect"));
+    try {
+      collaborationControllerImpl.deleteMessage(5L, 1L, 1L);
+    } catch (ResponseStatusException e) {
+      Assert.assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+      Mockito.verify(collaborationService, Mockito.never()).deleteMessage(Mockito.anyLong());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void deleteMessageOfOtherProviderForbiddenTest() throws EEAException {
+    Mockito.when(collaborationService.getAuthorizedMessage(1L, 1L))
+        .thenThrow(new EEAForbiddenException("Messaging authorization failed"));
+    try {
+      collaborationControllerImpl.deleteMessage(1L, 1L, 1L);
+    } catch (ResponseStatusException e) {
+      Assert.assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+      Mockito.verify(collaborationService, Mockito.never()).deleteMessage(Mockito.anyLong());
+      throw e;
+    }
   }
 
   @Test(expected = ResponseStatusException.class)
@@ -359,7 +386,7 @@ public class CollaborationControllerImplTest {
     Mockito.when(
         collaborationService.getMessageAttachment(Mockito.anyLong(), Mockito.any(), Mockito.any()))
         .thenReturn("file.csv".getBytes());
-    Mockito.when(collaborationService.getMessage(Mockito.anyLong())).thenReturn(message);
+    Mockito.when(collaborationService.getAuthorizedMessage(1L, 1L)).thenReturn(message);
     collaborationControllerImpl.getMessageAttachment(1L, 1L, 1L);
     Mockito.verify(collaborationService, times(1)).getMessageAttachment(Mockito.anyLong(),
         Mockito.any(), Mockito.any());
@@ -367,12 +394,27 @@ public class CollaborationControllerImplTest {
 
   @Test(expected = ResponseStatusException.class)
   public void testGetMessageAttachmentException() throws Exception {
-    Mockito.when(collaborationService.getMessage(Mockito.anyLong())).thenThrow(EEAException.class);
+    Mockito.when(collaborationService.getAuthorizedMessage(Mockito.anyLong(), Mockito.anyLong()))
+        .thenThrow(EEAException.class);
 
     try {
       collaborationControllerImpl.getMessageAttachment(1L, 1L, 1L);
     } catch (ResponseStatusException e) {
       Assert.assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void getMessageAttachmentOfOtherProviderForbiddenTest() throws Exception {
+    Mockito.when(collaborationService.getAuthorizedMessage(1L, 2L))
+        .thenThrow(new EEAForbiddenException("Messaging authorization failed"));
+    try {
+      collaborationControllerImpl.getMessageAttachment(1L, 2L, 2L);
+    } catch (ResponseStatusException e) {
+      Assert.assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+      Mockito.verify(collaborationService, Mockito.never())
+          .getMessageAttachment(Mockito.anyLong(), Mockito.any(), Mockito.any());
       throw e;
     }
   }
@@ -383,5 +425,51 @@ public class CollaborationControllerImplTest {
     Mockito.verify(collaborationServiceHelper, Mockito.times(1)).notifyNewMessages(
         Mockito.anyLong(), Mockito.anyLong(), Mockito.nullable(String.class), Mockito.nullable(Long.class),
         Mockito.nullable(DatasetStatusEnum.class), Mockito.nullable(String.class), Mockito.any());
+  }
+
+  @Test
+  public void createMessagePublicIgnoresUserAndJobTest()
+      throws EEAForbiddenException, EEAIllegalArgumentException {
+    MessageVO messageVO = new MessageVO();
+    Mockito.when(collaborationService.createMessage(1L, messageVO, null, null, null))
+        .thenReturn(new MessageVO());
+    Assert.assertNotNull(collaborationControllerImpl.createMessagePublic(1L, messageVO));
+    Mockito.verify(collaborationService, Mockito.times(1)).createMessage(1L, messageVO, null, null,
+        null);
+  }
+
+  @Test
+  public void createMessagePublicForbiddenTest()
+      throws EEAForbiddenException, EEAIllegalArgumentException {
+    Mockito.when(collaborationService.createMessage(Mockito.anyLong(), Mockito.any(), Mockito.isNull(),
+        Mockito.isNull(), Mockito.isNull())).thenThrow(EEAForbiddenException.class);
+    try {
+      collaborationControllerImpl.createMessagePublic(1L, new MessageVO());
+      Assert.fail();
+    } catch (ResponseStatusException e) {
+      Assert.assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+  }
+
+  @Test
+  public void createMessagePublicNotAutomaticTest()
+      throws EEAForbiddenException, EEAIllegalArgumentException {
+    MessageVO messageVO = new MessageVO();
+    messageVO.setAutomatic(true);
+    Mockito.when(collaborationService.createMessage(1L, messageVO, null, null, null))
+        .thenReturn(new MessageVO());
+    collaborationControllerImpl.createMessagePublic(1L, messageVO);
+    Assert.assertFalse(messageVO.isAutomatic());
+  }
+
+  @Test
+  public void createMessagePrivateKeepsAutomaticTest()
+      throws EEAForbiddenException, EEAIllegalArgumentException {
+    MessageVO messageVO = new MessageVO();
+    messageVO.setAutomatic(true);
+    Mockito.when(collaborationService.createMessage(1L, messageVO, "user", 1L, false))
+        .thenReturn(new MessageVO());
+    collaborationControllerImpl.createMessage(1L, messageVO, "user", 1L, false);
+    Assert.assertTrue(messageVO.isAutomatic());
   }
 }

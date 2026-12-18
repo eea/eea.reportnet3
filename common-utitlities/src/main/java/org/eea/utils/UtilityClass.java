@@ -17,8 +17,36 @@ public final class UtilityClass {
 
   private static final Logger LOG = LoggerFactory.getLogger(UtilityClass.class);
 
+  /** First characters that make a spreadsheet read a cell as a formula (OWASP CSV injection). */
+  private static final String CSV_FORMULA_START = "=+-@\t\r\n";
+
+  /**
+   * After a leading + or -: digits with number/phone punctuation only (e.g. -12.5, -1.5E+10,
+   * +30 210 1234567, +(30) 210-123). No letters, so it cannot be a formula: left unchanged.
+   */
+  private static final java.util.regex.Pattern CSV_SIGNED_NUMBER =
+          java.util.regex.Pattern.compile("^[+-][ (]*[0-9][0-9 .,()/-]*(?:[eE][+-]?[0-9]+)?$");
+
   private UtilityClass() {
     throw new java.lang.UnsupportedOperationException("This is a utility class and cannot be instantiated");
+  }
+
+  /**
+   * Makes a value safe to open in a spreadsheet: if it starts with = + - @ tab CR or LF, a single
+   * quote is added in front so it is shown as text and never executed. Numbers and phone numbers
+   * starting with + or - are left as they are. Use ONLY for files a user downloads; never for
+   * internal or ETL/FME files.
+   */
+  public static String neutraliseCsvFormula(String value) {
+    if (value == null || value.isEmpty() || CSV_FORMULA_START.indexOf(value.charAt(0)) < 0) {
+      return value;
+    }
+    char first = value.charAt(0);
+    if ((first == '+' || first == '-')
+            && (value.length() == 1 || CSV_SIGNED_NUMBER.matcher(value).matches())) {
+      return value;   // a lone "+"/"-" or a number/phone
+    }
+    return "'" + value;
   }
 
   /**

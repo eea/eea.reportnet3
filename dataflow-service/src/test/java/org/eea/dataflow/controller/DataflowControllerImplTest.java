@@ -1366,6 +1366,20 @@ public class DataflowControllerImplTest {
   }
 
   @Test
+  public void downloadSchemaInformationStripsPathTest() throws EEAException, IOException {
+    File file = folder.newFile("passwd");
+    ServletOutputStream outputStream = Mockito.mock(ServletOutputStream.class);
+    Mockito.when(dataflowHelper.downloadSchemaInformation(Mockito.any(), Mockito.any()))
+        .thenReturn(file);
+    Mockito.when(httpServletResponse.getOutputStream()).thenReturn(outputStream);
+
+    dataflowControllerImpl.downloadSchemaInformation(0L, "../../../../etc/passwd",
+        httpServletResponse);
+    // only the bare file name reaches the helper, so the path cannot leave the export folder
+    Mockito.verify(dataflowHelper, times(1)).downloadSchemaInformation(0L, "passwd");
+  }
+
+  @Test
   public void downloadPublicSchemaInformationTest() throws EEAException, IOException {
     dataflowControllerImpl.downloadPublicSchemaInformation(1L);
     Mockito.verify(dataflowHelper, times(1)).downloadPublicSchemaInformation(Mockito.anyLong());

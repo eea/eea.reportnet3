@@ -1015,6 +1015,7 @@ DatasetServiceTest {
     when(dataSetMetabaseRepository.findDatasetSchemaIdById(1L))
         .thenReturn("5cf0e9b3b793310e9ceca190");
     new DataSetSchema();
+    stubStoredRecordWritable(recordValue);
     datasetService.updateRecords(1L, new ArrayList<>(), false);
     Mockito.verify(recordMapper, times(1)).classListToEntity(Mockito.any());
   }
@@ -1052,6 +1053,7 @@ DatasetServiceTest {
     when(dataSetMetabaseRepository.findDatasetSchemaIdById(1L))
         .thenReturn("5cf0e9b3b793310e9ceca190");
     when(recordMapper.classListToEntity(Mockito.any())).thenReturn(recordValues);
+    stubStoredRecordWritable(recordValue);
     datasetService.updateRecords(1L, new ArrayList<>(), true);
     Mockito.verify(recordMapper, times(1)).classListToEntity(Mockito.any());
   }
@@ -1132,6 +1134,7 @@ DatasetServiceTest {
     when(dataSetMetabaseRepository.findDatasetSchemaIdById(1L))
         .thenReturn("5cf0e9b3b793310e9ceca190");
     when(recordMapper.classListToEntity(Mockito.any())).thenReturn(recordValues);
+    stubStoredRecordWritable(recordValue);
     datasetService.updateRecords(1L, new ArrayList<>(), true);
     Mockito.verify(recordMapper, times(1)).classListToEntity(Mockito.any());
   }
@@ -2200,11 +2203,17 @@ DatasetServiceTest {
     FieldValue fieldValue = new FieldValue();
     RecordValue recordValue = new RecordValue();
     fieldValue.setValue("Lorem ipsum");
+    fieldValue.setId("1");
+    fieldValue.setIdFieldSchema("5cf0e9b3b793310e9ceca190");
+    recordValue.setId("123");
+    recordValue.setIdRecordSchema("5cf0e9b3b793310e9ceca191");
+    recordValue.setTableValue(new TableValue());
     recordValue.setFields(Arrays.asList(fieldValue));
     when(dataSetMetabaseRepository.findDatasetSchemaIdById(1L))
         .thenReturn("5cf0e9b3b793310e9ceca190");
     new DataSetSchema();
     when(recordMapper.classListToEntity(Mockito.any())).thenReturn(Arrays.asList(recordValue));
+    stubStoredRecordWritable(recordValue);
     datasetService.updateRecords(1L, new ArrayList<>(), false);
     Mockito.verify(recordMapper, times(1)).classListToEntity(Mockito.any());
   }
@@ -2218,11 +2227,17 @@ DatasetServiceTest {
   public void updateRecordNoValueTest() throws EEAException {
     FieldValue fieldValue = new FieldValue();
     RecordValue recordValue = new RecordValue();
+    fieldValue.setId("1");
+    fieldValue.setIdFieldSchema("5cf0e9b3b793310e9ceca190");
+    recordValue.setId("123");
+    recordValue.setIdRecordSchema("5cf0e9b3b793310e9ceca191");
+    recordValue.setTableValue(new TableValue());
     recordValue.setFields(Arrays.asList(fieldValue));
     when(recordMapper.classListToEntity(Mockito.any())).thenReturn(Arrays.asList(recordValue));
     when(dataSetMetabaseRepository.findDatasetSchemaIdById(1L))
         .thenReturn("5cf0e9b3b793310e9ceca190");
     new DataSetSchema();
+    stubStoredRecordWritable(recordValue);
     datasetService.updateRecords(1L, new ArrayList<>(), false);
     Mockito.verify(recordMapper, times(1)).classListToEntity(Mockito.any());
   }
@@ -3562,6 +3577,55 @@ DatasetServiceTest {
   }
 
   @Test
+  public void exportPublicReferenceFileOfNonPublicDataflowTest() throws IOException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("public-files");
+    java.nio.file.Files.createDirectories(base.resolve("dataflow-1"));
+    java.nio.file.Files.createFile(base.resolve("dataflow-1").resolve("Reference.zip"));
+    ReflectionTestUtils.setField(datasetService, "pathPublicFile", base.toString());
+    DataFlowVO notPublic = new DataFlowVO();
+    notPublic.setShowPublicInfo(false);
+    Mockito.when(dataflowControllerZull.getDataflowsMetabaseById(Arrays.asList(1L)))
+        .thenReturn(Arrays.asList(notPublic));
+    try {
+      datasetService.exportPublicFile(1L, null, "Reference.zip");
+      Assert.fail("Expected the file not to be served");
+    } catch (EEAException e) {
+      Assert.assertEquals(EEAErrorMessage.FILE_NOT_FOUND, e.getMessage());
+    }
+  }
+
+  @Test
+  public void exportPublicReferenceFileEmptyAnswerTest() throws IOException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("public-files");
+    java.nio.file.Files.createDirectories(base.resolve("dataflow-1"));
+    java.nio.file.Files.createFile(base.resolve("dataflow-1").resolve("Reference.zip"));
+    ReflectionTestUtils.setField(datasetService, "pathPublicFile", base.toString());
+    // dataflow does not exist, or dataflow-service cannot be reached
+    Mockito.when(dataflowControllerZull.getDataflowsMetabaseById(Arrays.asList(1L)))
+        .thenReturn(new ArrayList<>());
+    try {
+      datasetService.exportPublicFile(1L, null, "Reference.zip");
+      Assert.fail("Expected the file not to be served");
+    } catch (EEAException e) {
+      Assert.assertEquals(EEAErrorMessage.FILE_NOT_FOUND, e.getMessage());
+    }
+  }
+
+  @Test
+  public void exportPublicReferenceFileOfPublicDataflowTest() throws IOException, EEAException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("public-files");
+    java.nio.file.Files.createDirectories(base.resolve("dataflow-1"));
+    java.nio.file.Files.createFile(base.resolve("dataflow-1").resolve("Reference.zip"));
+    ReflectionTestUtils.setField(datasetService, "pathPublicFile", base.toString());
+    DataFlowVO publicDataflow = new DataFlowVO();
+    publicDataflow.setShowPublicInfo(true);
+    Mockito.when(dataflowControllerZull.getDataflowsMetabaseById(Arrays.asList(1L)))
+        .thenReturn(Arrays.asList(publicDataflow));
+    Assert.assertEquals("Reference.zip",
+        datasetService.exportPublicFile(1L, null, "Reference.zip").getName());
+  }
+
+  @Test
   public void getTotalFailedValidationsByIdDatasetTest() {
     FailedValidationsDatasetVO failedValidationsDatasetVO = new FailedValidationsDatasetVO();
     failedValidationsDatasetVO.setIdDataset(1L);
@@ -3658,6 +3722,114 @@ DatasetServiceTest {
       if (f.getName().endsWith(".bin")) {
         f.delete();
       }
+    }
+  }
+
+  /** VG-047: the repository returns the stored copy of the record; dataset is DESIGN (no read-only). */
+  private void stubStoredRecordWritable(RecordValue record) {
+    when(recordRepository.findByIdAndTableValue_DatasetId_Id(record.getId(), 1L)).thenReturn(record);
+    when(fieldRepository.findByRecord(record)).thenReturn(record.getFields());
+    when(designDatasetRepository.existsById(1L)).thenReturn(true);
+  }
+
+  @Test
+  public void updateRecordsRecordNotInDatasetTest() {
+    when(recordMapper.classListToEntity(Mockito.any())).thenReturn(recordValues);
+    try {
+      datasetService.updateRecords(1L, new ArrayList<>(), true);
+      org.junit.Assert.fail();
+    } catch (EEAException e) {
+      assertEquals(EEAErrorMessage.RECORD_NOTFOUND, e.getMessage());
+    }
+    Mockito.verify(recordRepository, Mockito.never()).findById(Mockito.anyString()); // cascade not run
+    Mockito.verify(fieldRepository, Mockito.never()).saveAll(Mockito.any());
+  }
+
+  @Test
+  public void updateRecordsRecordSchemaMismatchTest() {
+    RecordValue stored = new RecordValue();
+    stored.setId("123");
+    stored.setIdRecordSchema("5cf0e9b3b793310e9ceca191");
+    stored.setTableValue(tableValue);
+    when(recordMapper.classListToEntity(Mockito.any())).thenReturn(recordValues);
+    when(recordRepository.findByIdAndTableValue_DatasetId_Id("123", 1L)).thenReturn(stored);
+    try {
+      datasetService.updateRecords(1L, new ArrayList<>(), false);
+      org.junit.Assert.fail();
+    } catch (EEAException e) {
+      assertEquals(EEAErrorMessage.RECORD_NOTFOUND, e.getMessage());
+    }
+    Mockito.verify(fieldRepository, Mockito.never()).saveAll(Mockito.any());
+  }
+
+  @Test
+  public void updateRecordsReadOnlyTableTest() {
+    String tableId = "5cf0e9b3b793310e9ceca192";
+    tableValue.setIdTableSchema(tableId);
+    TableSchema tableSchema = new TableSchema();
+    tableSchema.setIdTableSchema(new ObjectId(tableId));
+    tableSchema.setReadOnly(true);
+    DataSetSchema schema = new DataSetSchema();
+    schema.setTableSchemas(Arrays.asList(tableSchema));
+    when(recordMapper.classListToEntity(Mockito.any())).thenReturn(recordValues);
+    when(recordRepository.findByIdAndTableValue_DatasetId_Id("123", 1L)).thenReturn(recordValue);
+    when(reportingDatasetRepository.existsById(1L)).thenReturn(true);
+    when(datasetMetabaseService.findDatasetSchemaIdById(1L)).thenReturn("5cf0e9b3b793310e9ceca190");
+    when(schemasRepository.findByIdDataSetSchema(Mockito.any())).thenReturn(schema);
+    try {
+      datasetService.updateRecords(1L, new ArrayList<>(), true);
+      org.junit.Assert.fail();
+    } catch (EEAException e) {
+      assertEquals(EEAErrorMessage.TABLE_READ_ONLY, e.getMessage());
+    }
+    Mockito.verify(fieldRepository, Mockito.never()).saveAll(Mockito.any());
+  }
+
+  @Test
+  public void updateRecordsFieldOfAnotherRecordTest() {
+    recordValue.setFields(new ArrayList<>(Arrays.asList(field)));   // field id "1"
+    when(recordMapper.classListToEntity(Mockito.any())).thenReturn(recordValues);
+    when(recordRepository.findByIdAndTableValue_DatasetId_Id("123", 1L)).thenReturn(recordValue);
+    when(designDatasetRepository.existsById(1L)).thenReturn(true);
+    when(fieldRepository.findByRecord(recordValue)).thenReturn(new ArrayList<>()); // not stored in this record
+    try {
+      datasetService.updateRecords(1L, new ArrayList<>(), false);
+      org.junit.Assert.fail();
+    } catch (EEAException e) {
+      assertEquals(EEAErrorMessage.FIELD_NOT_FOUND, e.getMessage());
+    }
+    Mockito.verify(fieldRepository, Mockito.never()).saveAll(Mockito.any());
+  }
+
+  @Test
+  public void updateRecordsFakeFieldSchemaTest() {
+    recordValue.setFields(new ArrayList<>(Arrays.asList(field)));   // claims schema ...190
+    FieldValue storedField = new FieldValue();
+    storedField.setId("1");
+    storedField.setIdFieldSchema("5cf0e9b3b793310e9ceca199");       // real schema differs
+    when(recordMapper.classListToEntity(Mockito.any())).thenReturn(recordValues);
+    when(recordRepository.findByIdAndTableValue_DatasetId_Id("123", 1L)).thenReturn(recordValue);
+    when(designDatasetRepository.existsById(1L)).thenReturn(true);
+    when(fieldRepository.findByRecord(recordValue)).thenReturn(Arrays.asList(storedField));
+    try {
+      datasetService.updateRecords(1L, new ArrayList<>(), false);
+      org.junit.Assert.fail();
+    } catch (EEAException e) {
+      assertEquals(EEAErrorMessage.FIELD_NOT_FOUND, e.getMessage());
+    }
+  }
+
+  @Test
+  public void updateRecordsDuplicateRecordTest() {
+    recordValues.add(recordValue);                                   // same record twice
+    when(recordMapper.classListToEntity(Mockito.any())).thenReturn(recordValues);
+    when(recordRepository.findByIdAndTableValue_DatasetId_Id("123", 1L)).thenReturn(recordValue);
+    when(designDatasetRepository.existsById(1L)).thenReturn(true);
+    try {
+      datasetService.updateRecords(1L, new ArrayList<>(), false);
+      org.junit.Assert.fail();
+    } catch (EEAException e) {
+      assertEquals(EEAErrorMessage.RECORD_NOTFOUND, e.getMessage());
     }
   }
 }

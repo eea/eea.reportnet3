@@ -23,7 +23,7 @@ import org.eea.validation.persistence.repository.SchemasRepository;
 import org.eea.validation.persistence.schemas.rule.Rule;
 import org.eea.validation.persistence.schemas.rule.RulesSchema;
 import org.eea.validation.service.RuleExpressionService;
-import org.eea.validation.util.drools.compose.ConditionsDrools;
+import org.eea.validation.util.DroolsRuleTemplateUtils;
 import org.eea.validation.util.drools.compose.SchemasDrools;
 import org.eea.validation.util.drools.compose.TypeValidation;
 import org.kie.api.KieServices;
@@ -234,7 +234,13 @@ public class ValidationServiceHelper {
         KieServices kieServices = KieServices.Factory.get();
         ObjectDataCompiler compiler = new ObjectDataCompiler();
         List<Map<String, String>> ruleAttribute = new ArrayList<>();
-        ruleAttribute.add(passDataToMap(rule.getReferenceId().toString(), rule.getRuleId().toString(), TypeValidation.TABLE, SchemasDrools.ID_TABLE_SCHEMA.getValue(), rule.getWhenCondition(), rule.getThenCondition().get(0), rule.getThenCondition().get(1), "tableName", "shortcode", "fieldName"));
+        try {
+          ruleAttribute.add(DroolsRuleTemplateUtils.buildRuleAttributes(ruleExpressionService, rule.getReferenceId().toString(), rule.getRuleId().toString(), TypeValidation.TABLE, SchemasDrools.ID_TABLE_SCHEMA.getValue(), rule.getWhenCondition(), false, rule.getThenCondition().get(0), rule.getThenCondition().get(1), "tableName", "shortcode", "fieldName"));
+        } catch (IllegalArgumentException e) {
+          // the condition is not an accepted expression: it is never compiled
+          LOG.info("Rule validation with Kiebase not passed: {}. {}", rule, e.getMessage());
+          return false;
+        }
         // We create the same text like in kiebase and with that part we check if the rule is correct
         KieHelper kieHelperTest = kiebaseAssemble(compiler, kieServices, ruleAttribute);
         // Check rule integrity
@@ -349,40 +355,6 @@ public class ValidationServiceHelper {
     }
     LOG.info("Query to be executed: {}", newQuery);
     datasetRepository.queryRSExecution(newQuery, rule.getType(), entityName, datasetId, idTable);
-  }
-
-  /**
-   * Pass data to map.
-   *
-   * @param idSchema        the id schema
-   * @param idRule          the id rule
-   * @param typeValidation  the type validation
-   * @param schemaName      the schema name
-   * @param whenCondition   the when condition
-   * @param message         the message
-   * @param error           the error
-   * @param tableSchemaName the table schema name
-   * @param shortCode       the short code
-   * @param fieldName       the field name
-   * @return the map
-   */
-  private Map<String, String> passDataToMap(String idSchema, String idRule, TypeValidation typeValidation, String schemaName, String whenCondition, String message, String error, String tableSchemaName, String shortCode, String fieldName) {
-    Map<String, String> ruleAdd = new HashMap<>();
-    ruleAdd.put(ConditionsDrools.DATASCHEMA_ID.getValue(), idSchema);
-    ruleAdd.put(ConditionsDrools.RULE_ID.getValue(), idRule);
-    ruleAdd.put(ConditionsDrools.SCHEMA_NAME.getValue(), schemaName);
-    ruleAdd.put(ConditionsDrools.RULE_ID.getValue(), idRule);
-    ruleAdd.put(ConditionsDrools.TYPE_VALIDATION.getValue(), typeValidation.getValue());
-    ruleAdd.put(ConditionsDrools.WHEN_CONDITION.getValue(), whenCondition);
-    ruleAdd.put(ConditionsDrools.MESSAGE_FAIL_VALIDATION.getValue(), message);
-    ruleAdd.put(ConditionsDrools.TYPE_FAIL_VALIDATION.getValue(), error);
-    // the fieldname and table_name should have any value to put in the map because without it
-    // drools doesnt
-    // work
-    ruleAdd.put(ConditionsDrools.TABLE_NAME.getValue(), null != tableSchemaName && !tableSchemaName.isEmpty() ? tableSchemaName : "Dataset Table Name");
-    ruleAdd.put(ConditionsDrools.FIELD_NAME.getValue(), null != tableSchemaName && !fieldName.isEmpty() ? fieldName : "None Field Name");
-    ruleAdd.put(ConditionsDrools.SHORT_CODE.getValue(), shortCode);
-    return ruleAdd;
   }
 
   /**

@@ -718,6 +718,8 @@ public class DatasetServiceImpl implements DatasetService {
     List<RecordValue> recordValues = recordMapper.classListToEntity(records);
     List<FieldValue> fieldValues = new ArrayList<>();
 
+    // VG-047: compare the request with the stored data BEFORE any write
+    checkRecordsAgainstStoredData(datasetId, recordValues);
 
     if (updateCascadePK) {
       // we update the ids in cascade for any pk value changed
@@ -3017,6 +3019,7 @@ public class DatasetServiceImpl implements DatasetService {
       file = new File(new File(new File(pathPublicFile, "dataflow-" + dataflowId.toString()),
           "dataProvider-" + dataProviderId.toString()), FilenameUtils.getName(fileName));
     } else {
+      checkDataflowIsPublic(dataflowId);
       file = new File(new File(pathPublicFile, "dataflow-" + dataflowId),
           FilenameUtils.getName(fileName));
     }
@@ -3691,6 +3694,30 @@ public class DatasetServiceImpl implements DatasetService {
    * @param dataProviderId the data provider id
    * @throws EEAException the EEA exception
    */
+  /**
+   * Checks that the dataflow is shown in the public pages. Reference dataset files of a dataflow
+   * that is not public cannot be downloaded through the public route.
+   *
+   * @param dataflowId the dataflow id
+   * @throws EEAException if the dataflow is not public or cannot be checked
+   */
+  private void checkDataflowIsPublic(Long dataflowId) throws EEAException {
+    boolean isPublic;
+    try {
+      // light internal lookup of the dataflow (one DB read, no external calls)
+      List<DataFlowVO> dataflows =
+          dataflowControllerZuul.getDataflowsMetabaseById(Arrays.asList(dataflowId));
+      isPublic = null != dataflows && !dataflows.isEmpty() && null != dataflows.get(0)
+          && dataflows.get(0).isShowPublicInfo();
+    } catch (RuntimeException e) {
+      isPublic = false;
+    }
+    if (!isPublic) {
+      LOG.info("Public file requested for dataflowId {}, which is not public", dataflowId);
+      throw new EEAException(EEAErrorMessage.FILE_NOT_FOUND);
+    }
+  }
+
   private void checkRestrictFromPublic(Long dataflowId, Long dataProviderId) throws EEAException {
     List<RepresentativeVO> representatives =
         representativeControllerZuul.findRepresentativesByDataFlowIdAndProviderIdList(dataflowId,
@@ -4082,6 +4109,67 @@ public class DatasetServiceImpl implements DatasetService {
 
       } catch (UncheckedIOException e) {
         throw e.getCause();
+      }
+    }
+  }
+
+  /**
+   * Loads each record and its fields from the dataset and compares them with the request.
+   * Any mismatch, or a record in a read-only/locked table, rejects the whole batch.
+   * Runs before any write.
+   */
+  private void checkRecordsAgainstStoredData(Long datasetId, List<RecordValue> recordValues)
+          throws EEAException {
+    String datasetSchemaId = dataSetMetabaseRepository.findDatasetSchemaIdById(datasetId);
+    Map<String, Boolean> tableReadOnly = new HashMap<>();
+    Set<String> seenRecords = new HashSet<>();
+
+    for (RecordValue recordValue : recordValues) {
+      // 1. The record exists in THIS dataset and appears only once in the batch
+      RecordValue storedRecord = recordValue.getId() == null ? null
+              : recordRepository.findByIdAndTableValue_DatasetId_Id(recordValue.getId(), datasetId);
+      if (storedRecord == null || !seenRecords.add(storedRecord.getId())) {
+        throw new EEAException(EEAErrorMessage.RECORD_NOTFOUND);
+      }
+
+      // 2. The record schema in the request matches the stored one
+      if (!storedRecord.getIdRecordSchema().equals(recordValue.getIdRecordSchema())) {
+        throw new EEAException(EEAErrorMessage.RECORD_NOTFOUND);
+      }
+
+      // 3. The STORED table is writable for this dataset type (checked once per table)
+      String idTableSchema = storedRecord.getTableValue().getIdTableSchema();
+      Boolean readOnly = tableReadOnly.get(idTableSchema);
+      if (readOnly == null) {
+        readOnly = checkIfDatasetLockedOrReadOnly(datasetId, idTableSchema, EntityTypeEnum.TABLE);
+        tableReadOnly.put(idTableSchema, readOnly);
+      }
+      if (Boolean.TRUE.equals(readOnly)) {
+        throw new EEAException(EEAErrorMessage.TABLE_READ_ONLY);
+      }
+
+      // 4. Every field matches a stored field of THIS record (id + field schema)
+      Map<String, String> storedFields = new HashMap<>(); // field id -> idFieldSchema
+      for (FieldValue stored : fieldRepository.findByRecord(storedRecord)) {
+        storedFields.put(stored.getId(), stored.getIdFieldSchema());
+      }
+      for (FieldValue fieldValue : recordValue.getFields()) {
+        String requestSchema = fieldValue.getIdFieldSchema();
+        if (fieldValue.getId() != null) {
+          String storedSchema = storedFields.get(fieldValue.getId());
+          if (storedSchema == null || !storedSchema.equals(requestSchema)) {
+            throw new EEAException(EEAErrorMessage.FIELD_NOT_FOUND);
+          }
+        } else {
+          // New field: its schema must belong to this record's schema and not exist yet
+          Document fieldSchema = requestSchema == null ? null
+                  : schemasRepository.findFieldSchema(datasetSchemaId, requestSchema);
+          if (fieldSchema == null
+                  || !storedRecord.getIdRecordSchema().equals(String.valueOf(fieldSchema.get("idRecord")))
+                  || storedFields.containsValue(requestSchema)) {
+            throw new EEAException(EEAErrorMessage.FIELD_NOT_FOUND);
+          }
+        }
       }
     }
   }

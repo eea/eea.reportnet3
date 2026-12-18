@@ -16,6 +16,7 @@ import org.eea.datalake.service.S3Helper;
 import org.eea.datalake.service.SpatialDataHandling;
 import org.eea.datalake.service.model.ParquetStream;
 import org.eea.interfaces.vo.dataset.enums.DatasetTypeEnum;
+import org.eea.utils.UtilityClass;
 import org.locationtech.jts.io.ParseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -319,7 +320,10 @@ public class S3ConvertServiceImpl implements S3ConvertService {
                                 String modifiedJson = spatialDataHandling.decodeSpatialData(byteBuffer.array());
                                 columns[index] = modifiedJson;
                             } else {
-                                columns[index] = (fieldValue != null) ? fieldValue.toString() : "";
+                                String value = (fieldValue != null) ? fieldValue.toString() : "";
+                                // ETL export (etlExportV4) is read by programs: keep it raw
+                                columns[index] = BooleanUtils.isTrue(etlExportV4)
+                                        ? value : UtilityClass.neutraliseCsvFormula(value);
                             }
                             index++;
                         }
