@@ -982,6 +982,15 @@ public class DatasetControllerImpl implements DatasetController {
     catch (EEAException e) {
       LOG.error("Error updating records in the datasetId {} preparationCode {}. Message: {}",
               datasetId, preparationCode, e.getMessage(), e);
+      LOG.error("Error updating records in the datasetId {}. Message: {}", datasetId,
+              e.getMessage(), e);
+      if (EEAErrorMessage.TABLE_READ_ONLY.equals(e.getMessage())) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, EEAErrorMessage.TABLE_READ_ONLY);
+      }
+      if (EEAErrorMessage.RECORD_NOTFOUND.equals(e.getMessage())
+              || EEAErrorMessage.FIELD_NOT_FOUND.equals(e.getMessage())) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, EEAErrorMessage.RECORD_NOTFOUND);
+      }
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, EEAErrorMessage.UPDATING_TABLE_DATA);
     }
     catch (Exception e) {

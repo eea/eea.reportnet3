@@ -1007,9 +1007,38 @@ public class UserManagementControllerImplTest {
    */
   @Test
   public void getApiKeyTest() throws EEAException {
+    UsernamePasswordAuthenticationToken authenticationToken =
+        new UsernamePasswordAuthenticationToken("user1", null, null);
+    Map<String, String> details = new HashMap<>();
+    details.put(AuthenticationDetails.USER_ID, "userId_123");
+    authenticationToken.setDetails(details);
+    SecurityContextHolder.getContext().setAuthentication(authenticationToken);
     when(securityProviderInterfaceService.getApiKey(Mockito.any(), Mockito.any(), Mockito.any()))
         .thenReturn("uuid");
-    assertEquals("uuid", userManagementController.getApiKey("uuid", 1L, 1L));
+    assertEquals("uuid", userManagementController.getApiKey("userId_123", 1L, 1L));
+  }
+
+  /**
+   * Gets the api key of another user: refused with 403 and Keycloak is not read.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void getApiKeyOtherUserForbiddenTest() throws EEAException {
+    UsernamePasswordAuthenticationToken authenticationToken =
+        new UsernamePasswordAuthenticationToken("user1", null, null);
+    Map<String, String> details = new HashMap<>();
+    details.put(AuthenticationDetails.USER_ID, "userId_123");
+    authenticationToken.setDetails(details);
+    SecurityContextHolder.getContext().setAuthentication(authenticationToken);
+    try {
+      userManagementController.getApiKey("victimUserId", 1L, 1L);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+      Mockito.verify(securityProviderInterfaceService, Mockito.never())
+          .getApiKey(Mockito.any(), Mockito.any(), Mockito.any());
+      throw e;
+    }
   }
 
   /**

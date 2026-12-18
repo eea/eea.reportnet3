@@ -226,7 +226,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
   @Override
   @HystrixCommand
   @PreAuthorize("isAuthenticated()")
-  @PostMapping(value = "/dataset/{datasetId}/snapshot/create")
+  @PostMapping(value = "/private/dataset/{datasetId}/snapshot/create")
   @ApiOperation(value = "Creates snapshot data for a given Dataset", hidden = true)
   @ApiResponse(code = 500, message = "Could not create the snapshot data.")
   public void createSnapshotData(
@@ -286,7 +286,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
   @Override
   @HystrixCommand(commandProperties = {@HystrixProperty(
           name = "execution.isolation.thread.timeoutInMilliseconds", value = "1200000")})  // 20 min
-  @PostMapping("/dataset/{datasetId}/snapshot/restore")
+  @PostMapping("/private/dataset/{datasetId}/snapshot/restore")
   @PreAuthorize("isAuthenticated()")
   @ApiOperation(value = "Restores snapshot data for a given Dataset", hidden = true)
   @ApiResponse(code = 500, message = "Could not restore the snapshot data.")

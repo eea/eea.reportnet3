@@ -59,7 +59,7 @@ public class ResourceManagementControllerImpl implements ResourceManagementContr
   @Override
   @HystrixCommand
   @PreAuthorize("isAuthenticated()")
-  @PostMapping(value = "/create")
+  @PostMapping(value = "/private/create")
   @ResponseStatus(HttpStatus.CREATED)
   @ApiOperation(value = "Create a Resource", hidden = true)
   @ApiResponse(code = 500, message = EEAErrorMessage.PERMISSION_NOT_CREATED)
@@ -88,7 +88,7 @@ public class ResourceManagementControllerImpl implements ResourceManagementContr
   @Override
   @HystrixCommand
   @PreAuthorize("isAuthenticated()")
-  @DeleteMapping(value = "/delete")
+  @DeleteMapping(value = "/private/delete_list")
   @ResponseStatus(HttpStatus.OK)
   @ApiOperation(value = "Delete a list of Resources", hidden = true)
   public void deleteResource(@ApiParam(type = "List<Object>",
@@ -123,7 +123,7 @@ public class ResourceManagementControllerImpl implements ResourceManagementContr
   @Override
   @HystrixCommand
   @PreAuthorize("isAuthenticated()")
-  @DeleteMapping(value = "/delete_by_name")
+  @DeleteMapping(value = "/private/delete_by_name")
   @ResponseStatus(HttpStatus.OK)
   @ApiOperation(value = "Delete a list of Resources by their Names", hidden = true)
   public void deleteResourceByName(@ApiParam(type = "List<String>",
@@ -139,7 +139,7 @@ public class ResourceManagementControllerImpl implements ResourceManagementContr
   @Override
   @HystrixCommand
   @PreAuthorize("isAuthenticated()")
-  @DeleteMapping("/delete_by_dataset_id")
+  @DeleteMapping("/private/delete_by_dataset_ids")
   @ApiOperation(value = "Delete a Resource its Dataset Id", hidden = true)
   public void deleteResourceByDatasetId(@ApiParam(type = "Object",
       value = "Dataset ids Long list") @RequestParam("datasetIds") List<Long> datasetIds) {
@@ -231,7 +231,7 @@ public class ResourceManagementControllerImpl implements ResourceManagementContr
   @Override
   @HystrixCommand
   @PreAuthorize("isAuthenticated()")
-  @PostMapping(value = "/createList")
+  @PostMapping(value = "/private/createList")
   @ResponseStatus(HttpStatus.CREATED)
   @ApiOperation(value = "Create Resources at same time", hidden = true)
   @ApiResponse(code = 500, message = EEAErrorMessage.PERMISSION_NOT_CREATED)

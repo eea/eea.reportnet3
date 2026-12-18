@@ -363,6 +363,11 @@ public class DatasetExtendedRepositoryImpl implements DatasetExtendedRepository 
       session.doReturningWork(new ReturningWork<ResultSet>() {
         @Override
         public ResultSet execute(Connection conn) throws SQLException {
+          // The check only reads: the database refuses any statement that would change data.
+          // Inside a transaction already read-only the setting cannot change, nor must it.
+          if (!conn.isReadOnly()) {
+            conn.setReadOnly(true);
+          }
           conn.setSchema("dataset_" + datasetId);
           try (PreparedStatement stmt = conn.prepareStatement(query);
               ResultSet rs = stmt.executeQuery()) {
@@ -470,6 +475,11 @@ public class DatasetExtendedRepositoryImpl implements DatasetExtendedRepository 
         @Override
         public String execute(Connection conn) throws SQLException {
           String resultObject = "";
+          // The cost estimate only reads: the database refuses any statement that would change data.
+          // Inside a transaction already read-only the setting cannot change, nor must it.
+          if (!conn.isReadOnly()) {
+            conn.setReadOnly(true);
+          }
           conn.setSchema("dataset_" + datasetId);
           try (PreparedStatement stmt = conn.prepareStatement(sqlRule);
               ResultSet rs = stmt.executeQuery()) {

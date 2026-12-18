@@ -532,7 +532,7 @@ export const ManageDataflow = ({
           <p
             dangerouslySetInnerHTML={{
               __html: TextUtils.parseText(resourcesContext.messages['deleteDataflowConfirm'], {
-                dataflowName: state.name
+                dataflowName: TextUtils.escapeHtml(state.name)
               })
             }}></p>
           <InputText
@@ -565,7 +565,7 @@ export const ManageDataflow = ({
           <p
             dangerouslySetInnerHTML={{
               __html: TextUtils.parseText(resourcesContext.messages['markDeletedDataflowConfirm'], {
-                dataflowName: state.name
+                dataflowName: TextUtils.escapeHtml(state.name)
               })
             }}></p>
           <InputText
@@ -598,7 +598,7 @@ export const ManageDataflow = ({
           <p
             dangerouslySetInnerHTML={{
               __html: TextUtils.parseText(resourcesContext.messages['markDeletedDataflowConfirm'], {
-                dataflowName: state.name
+                dataflowName: TextUtils.escapeHtml(state.name)
               })
             }}></p>
           <InputText

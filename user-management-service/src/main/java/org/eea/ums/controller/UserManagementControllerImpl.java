@@ -340,7 +340,7 @@ public class UserManagementControllerImpl implements UserManagementController {
    */
   @Override
   @PreAuthorize("isAuthenticated()")
-  @PutMapping("/add_user_to_resource")
+  @PutMapping("/private/add_user_to_resource")
   @ApiOperation(value = "Add one Resource for the logged User", hidden = true)
   @ApiResponse(code = 500, message = EEAErrorMessage.PERMISSION_NOT_CREATED)
   public void addUserToResource(@RequestParam("idResource") Long idResource,
@@ -387,7 +387,7 @@ public class UserManagementControllerImpl implements UserManagementController {
    */
   @Override
   @HystrixCommand
-  @PreAuthorize("isAuthenticated()")
+  @PreAuthorize("hasRole('ADMIN')")
   @PostMapping("/createUsers")
   @ApiOperation(value = "Create Users By File", hidden = true)
   @ApiResponse(code = 500, message = "Internal Server Error")
@@ -433,7 +433,7 @@ public class UserManagementControllerImpl implements UserManagementController {
   @Override
   @HystrixCommand
   @PreAuthorize("isAuthenticated()")
-  @GetMapping("/getUserByEmail")
+  @GetMapping("/private/getUserByEmail")
   @ApiOperation(value = "Get Users by Email", response = UserRepresentationVO.class, hidden = true)
   public UserRepresentationVO getUserByEmail(
       @ApiParam(value = "User Email") @RequestParam("email") String email) {
@@ -548,7 +548,7 @@ public class UserManagementControllerImpl implements UserManagementController {
    */
   @Override
   @PreAuthorize("isAuthenticated()")
-  @PutMapping("/add_contributor_to_resource")
+  @PutMapping("/private/add_contributor_to_resource")
   @ApiOperation(value = "Add one Contributor to a Resource", hidden = true)
   @ApiResponse(code = 500, message = EEAErrorMessage.PERMISSION_NOT_CREATED)
   public void addContributorToResource(
@@ -579,7 +579,7 @@ public class UserManagementControllerImpl implements UserManagementController {
    */
   @Override
   @PreAuthorize("isAuthenticated()")
-  @DeleteMapping("/remove_contributor_from_resource")
+  @DeleteMapping("/private/remove_contributor_from_resource")
   @ApiOperation(value = "Remove one Contributor from a Resource", hidden = true)
   @ApiResponse(code = 500, message = EEAErrorMessage.PERMISSION_NOT_CREATED)
   public void removeContributorFromResource(
@@ -608,7 +608,7 @@ public class UserManagementControllerImpl implements UserManagementController {
    */
   @Override
   @PreAuthorize("isAuthenticated()")
-  @PutMapping("/add_contributors_to_resources")
+  @PutMapping("/private/add_contributors_to_resources")
   @ApiResponse(code = 500, message = EEAErrorMessage.PERMISSION_NOT_CREATED)
   @ApiOperation(value = "Add Contributors to Resources", hidden = true)
   public void addContributorsToResources(@ApiParam(value = "Resources List",
@@ -632,7 +632,7 @@ public class UserManagementControllerImpl implements UserManagementController {
    */
   @Override
   @PreAuthorize("isAuthenticated()")
-  @DeleteMapping("/remove_contributors_from_resources")
+  @DeleteMapping("/private/remove_contributors_from_resources")
   @ApiResponse(code = 500, message = EEAErrorMessage.PERMISSION_NOT_CREATED)
   @ApiOperation(value = "Remove Contributors from Resources", hidden = true)
   public void removeContributorsFromResources(@ApiParam(value = "Resources List",
@@ -788,6 +788,12 @@ public class UserManagementControllerImpl implements UserManagementController {
       @ApiParam(value = "Dataflow id", example = "0") @RequestParam("dataflowId") Long dataflowId,
       @ApiParam(value = "Data provider id", example = "0") @RequestParam(value = "dataProvider",
           required = false) Long dataProvider) {
+    String callerId =
+        ((Map<String, String>) SecurityContextHolder.getContext().getAuthentication().getDetails())
+            .get(AuthenticationDetails.USER_ID);
+    if (!userId.equals(callerId)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    }
     return retrieveApiKey(userId, dataflowId, dataProvider);
   }
 
@@ -827,7 +833,7 @@ public class UserManagementControllerImpl implements UserManagementController {
   @Override
   @HystrixCommand
   @PreAuthorize("isAuthenticated()")
-  @GetMapping("/getUsersByGroup/{group}")
+  @GetMapping("/private/getUsersByGroup/{group}")
   @ApiOperation(value = "Get a List of Users by Group", response = UserRepresentationVO.class,
       responseContainer = "List", hidden = true)
   public List<UserRepresentationVO> getUsersByGroup(

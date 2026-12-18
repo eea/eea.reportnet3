@@ -61,7 +61,13 @@ export const Notifications = () => {
       notification.onClick
         ? (message = (
             <div>
-              {notification.message}
+              <div
+                dangerouslySetInnerHTML={{
+                  __html: DOMPurify.sanitize(notification.message, {
+                    ALLOWED_TAGS: ['a', 'strong'],
+                    ALLOWED_ATTR: ['href', 'title']
+                  })
+                }}></div>
               <Button
                 className={`p-button-animated-blink ${styles.downloadButton}`}
                 icon="export"

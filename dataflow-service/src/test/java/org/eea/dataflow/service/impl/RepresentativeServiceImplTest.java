@@ -297,6 +297,34 @@ public class RepresentativeServiceImplTest {
         representativeServiceImpl.updateDataflowRepresentative(representativeVO));
   }
 
+  @Test
+  public void updateRepresentativeReceiptKeepsProviderTest() throws EEAException {
+    DataProvider dataProvider = new DataProvider();
+    dataProvider.setId(1L);
+    representative.setDataProvider(dataProvider);
+    representative.setReceiptDownloaded(false);
+    representative.setReceiptOutdated(false);
+    representativeVO.setDataProviderId(2L);
+    representativeVO.setReceiptDownloaded(true);
+    representativeVO.setReceiptOutdated(true);
+    when(representativeRepository.findById(Mockito.any())).thenReturn(Optional.of(representative));
+    when(representativeRepository.save(Mockito.any())).thenReturn(representative);
+    assertEquals((Long) 1L, representativeServiceImpl.updateRepresentativeReceipt(representativeVO));
+    assertEquals((Long) 1L, representative.getDataProvider().getId());
+    assertEquals(Boolean.TRUE, representative.getReceiptDownloaded());
+    assertEquals(Boolean.TRUE, representative.getReceiptOutdated());
+  }
+
+  @Test(expected = EEAException.class)
+  public void updateRepresentativeReceiptNotFoundTest() throws EEAException {
+    when(representativeRepository.findById(Mockito.any())).thenReturn(Optional.empty());
+    try {
+      representativeServiceImpl.updateRepresentativeReceipt(representativeVO);
+    } finally {
+      Mockito.verify(representativeRepository, Mockito.never()).save(Mockito.any());
+    }
+  }
+
   /**
    * Gets the data provider group by country type success test.
    *
@@ -561,6 +589,94 @@ public class RepresentativeServiceImplTest {
         .thenReturn(optionalRepresentative);
 
     Assert.assertTrue(representativeServiceImpl.authorizeByRepresentativeId(1L));
+  }
+
+  private void loginWithRoles(String... roles) {
+    UserDetails userDetails = EeaUserDetails.create("user", new HashSet<>(Arrays.asList(roles)));
+    SecurityContextHolder.clearContext();
+    SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+        userDetails, "password", userDetails.getAuthorities()));
+  }
+
+  @Test
+  public void authorizeByLeadReporterIdOtherDataflowTest() {
+    // the lead reporter belongs to dataflow 55, the user is steward of dataflow 7 only
+    Dataflow dataflow = new Dataflow();
+    dataflow.setId(55L);
+    Representative representative = new Representative();
+    representative.setId(10L);
+    representative.setDataflow(dataflow);
+    LeadReporter otherLeadReporter = new LeadReporter();
+    otherLeadReporter.setRepresentative(representative);
+    loginWithRoles(ObjectAccessRoleEnum.DATAFLOW_STEWARD.getAccessRole(7L));
+    Mockito.when(leadReporterRepository.findById(1L)).thenReturn(Optional.of(otherLeadReporter));
+    Mockito.when(representativeRepository.findById(10L)).thenReturn(Optional.of(representative));
+
+    Assert.assertFalse(representativeServiceImpl.authorizeByLeadReporterId(1L));
+  }
+
+  @Test
+  public void authorizeByLeadReporterIdSameDataflowTest() {
+    Dataflow dataflow = new Dataflow();
+    dataflow.setId(7L);
+    Representative representative = new Representative();
+    representative.setId(10L);
+    representative.setDataflow(dataflow);
+    LeadReporter ownLeadReporter = new LeadReporter();
+    ownLeadReporter.setRepresentative(representative);
+    loginWithRoles(ObjectAccessRoleEnum.DATAFLOW_STEWARD.getAccessRole(7L));
+    Mockito.when(leadReporterRepository.findById(1L)).thenReturn(Optional.of(ownLeadReporter));
+    Mockito.when(representativeRepository.findById(10L)).thenReturn(Optional.of(representative));
+
+    Assert.assertTrue(representativeServiceImpl.authorizeByLeadReporterId(1L));
+  }
+
+  @Test
+  public void authorizeReporterManagementAdminTest() {
+    loginWithRoles("ROLE_ADMIN");
+    Assert.assertTrue(representativeServiceImpl.authorizeReporterManagement(7L, 11L));
+  }
+
+  @Test
+  public void authorizeReporterManagementNoRoleTest() {
+    loginWithRoles(ObjectAccessRoleEnum.DATAFLOW_REPORTER_WRITE.getAccessRole(7L));
+    UserRepresentationVO user = new UserRepresentationVO();
+    user.setEmail("reporter@example.eu");
+    Mockito.when(userManagementControllerZull.getUserByUserId()).thenReturn(user);
+    Mockito.when(representativeRepository.findByDataProviderIdAndDataflowId(11L, 7L))
+        .thenReturn(Optional.empty());
+    Assert.assertFalse(representativeServiceImpl.authorizeReporterManagement(7L, 11L));
+  }
+
+  @Test
+  public void authorizeReporterManagementStewardTest() {
+    loginWithRoles(ObjectAccessRoleEnum.DATAFLOW_STEWARD.getAccessRole(7L));
+    Assert.assertTrue(representativeServiceImpl.authorizeReporterManagement(7L, 11L));
+  }
+
+  @Test
+  public void authorizeReporterManagementLeadReporterTest() {
+    // lead reporter of provider 10 (Germany) in dataflow 7
+    loginWithRoles(ObjectAccessRoleEnum.DATAFLOW_LEAD_REPORTER.getAccessRole(7L));
+    UserRepresentationVO user = new UserRepresentationVO();
+    user.setEmail("Lead@Example.eu");
+    Mockito.when(userManagementControllerZull.getUserByUserId()).thenReturn(user);
+    LeadReporter germanLeadReporter = new LeadReporter();
+    germanLeadReporter.setEmail("lead@example.eu");
+    Representative germany = new Representative();
+    germany.setLeadReporters(Arrays.asList(germanLeadReporter));
+    LeadReporter frenchLeadReporter = new LeadReporter();
+    frenchLeadReporter.setEmail("someone.else@example.fr");
+    Representative france = new Representative();
+    france.setLeadReporters(Arrays.asList(frenchLeadReporter));
+    Mockito.when(representativeRepository.findByDataProviderIdAndDataflowId(10L, 7L))
+        .thenReturn(Optional.of(Arrays.asList(germany)));
+    Mockito.when(representativeRepository.findByDataProviderIdAndDataflowId(11L, 7L))
+        .thenReturn(Optional.of(Arrays.asList(france)));
+
+    Assert.assertTrue(representativeServiceImpl.authorizeReporterManagement(7L, 10L));
+    // provider 11 (France) is not theirs
+    Assert.assertFalse(representativeServiceImpl.authorizeReporterManagement(7L, 11L));
   }
 
   @Test

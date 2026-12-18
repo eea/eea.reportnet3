@@ -393,6 +393,12 @@ public class RepresentativeControllerImpl implements RepresentativeController {
       @ApiParam(value = "Dataflow Representative id",
           example = "0") @PathVariable("dataflowRepresentativeId") Long dataflowRepresentativeId,
       @ApiParam(value = "Dataflow id", example = "0") @PathVariable("dataflowId") Long dataflowId) {
+    // the representative must belong to a dataflow the user manages
+    if (!representativeService.authorizeByRepresentativeId(dataflowRepresentativeId)) {
+      LOG.error("Representative not allowed: dataflowRepresentativeId={}, dataflowId={}",
+          dataflowRepresentativeId, dataflowId);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    }
     try {
       LOG.info("Deleting dataflow representative for dataflowId {} and dataflowRepresentativeId {}", dataflowId, dataflowRepresentativeId);
       representativeService.deleteDataflowRepresentative(dataflowRepresentativeId);
@@ -747,6 +753,12 @@ public class RepresentativeControllerImpl implements RepresentativeController {
   @ApiResponse(code = 400, message = EEAErrorMessage.REPRESENTATIVE_NOT_FOUND)
   public void deleteLeadReporter(@PathVariable("leadReporterId") Long leadReporterId,
       @ApiParam(value = "Dataflow id", example = "0") @PathVariable("dataflowId") Long dataflowId) {
+    // the lead reporter must belong to a dataflow the user manages
+    if (!representativeService.authorizeByLeadReporterId(leadReporterId)) {
+      LOG.error("Lead reporter not allowed: leadReporterId={}, dataflowId={}", leadReporterId,
+          dataflowId);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    }
     try {
       LOG.info("Deleting lead reporter {} for dataflowId {}", leadReporterId, dataflowId);
       representativeService.deleteLeadReporter(leadReporterId);
@@ -860,9 +872,19 @@ public class RepresentativeControllerImpl implements RepresentativeController {
     }
     else{
       LOG.info("Updating internal representative but object is null");
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     }
 
-    Long representativeId = representativeService.updateDataflowRepresentative(representativeVO);
+    // Only the receipt flags are updated here: the internal callers never change anything else,
+    // and the provider must not be changed through this endpoint
+    Long representativeId;
+    try {
+      representativeId = representativeService.updateRepresentativeReceipt(representativeVO);
+    } catch (EEAException e) {
+      LOG.error("Representative not found: representativeId={}", representativeVO.getId());
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+          EEAErrorMessage.REPRESENTATIVE_NOT_FOUND, e);
+    }
     LOG.info("Successfully updated internal representative with id {}", representativeVO.getId());
     return representativeId;
   }

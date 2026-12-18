@@ -105,6 +105,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static org.eea.utils.LiteralConstants.*;
@@ -216,10 +218,13 @@ public class ValidationHelper implements DisposableBean {
 
     @Autowired
     private UserManagementControllerZull userManagementControllerZull;
-
-
-    /** The Constant DATASET: {@value}. */
-  private static final String DATASET = "dataset_";
+  
+  /**
+   * A reference to a dataset schema ("dataset_<id>"), matched in any letter case: PostgreSQL treats
+   * unquoted names case-insensitively, so DATASET_5 and Dataset_5 are the schema dataset_5.
+   */
+  private static final Pattern DATASET_REFERENCE =
+      Pattern.compile("\\bdataset_(\\d+)\\b", Pattern.CASE_INSENSITIVE);
 
   /** The data set mapper. */
   @Autowired
@@ -821,7 +826,8 @@ public class ValidationHelper implements DisposableBean {
 
     for (Rule rule : rules) {
       String query = rule.getSqlSentence();
-      if (StringUtils.isNotBlank(query) && query.contains(DATASET) && rule.isEnabled()) {
+      if (StringUtils.isNotBlank(query) && DATASET_REFERENCE.matcher(query).find()
+          && rule.isEnabled()) {
         Map<String, Long> datasetSchemasMap = getMapOfDatasetsOnQuery(query);
 
         List<Long> referenceDatasetsId =
@@ -853,53 +859,48 @@ public class ValidationHelper implements DisposableBean {
     LOG.info("Datasets to refresh present in the sqls to perform: {}", datasetsToRefresh);
     return datasetsToRefresh;
   }
-
-  /**
-   * Gets the map of datasets on query.
-   *
-   * @param query the query
-   * @return the map of datasets on query
-   */
-  private Map<String, Long> getMapOfDatasetsOnQuery(String query) {
-    Map<String, Long> datasetSchamasMap = new HashMap<>();
-    String[] words = query.split("\\s+");
-    for (String word : words) {
-      if (word.contains(DATASET)) {
-        try {
-          String datasetIdFromotherSchemas =
-              word.substring(word.indexOf('_') + 1, word.indexOf('.'));
-
-          datasetSchamasMap.put(
-              datasetMetabaseControllerZuul
-                  .findDatasetSchemaIdById(Long.parseLong(datasetIdFromotherSchemas)),
-              Long.parseLong(datasetIdFromotherSchemas));
-        } catch (StringIndexOutOfBoundsException | NumberFormatException e) {
-          LOG.error("Error validating SQL rule, processing the sentence {}. Message {}",
-              query, e.getMessage(), e);
-          throw e;
+    
+    /**
+     * Gets the schema id and the id of all datasets referenced in the query ("dataset_<id>", in any
+     * letter case), finding them the same way as getListOfDatasetsOnQuery.
+     *
+     * @param query the query
+     * @return the map of datasets on query
+     */
+    private Map<String, Long> getMapOfDatasetsOnQuery(String query) {
+        Map<String, Long> datasetSchamasMap = new HashMap<>();
+        Matcher matcher = DATASET_REFERENCE.matcher(query);
+        while (matcher.find()) {
+            try {
+                String datasetIdFromotherSchemas = matcher.group(1);
+                
+                datasetSchamasMap.put(
+                        datasetMetabaseControllerZuul
+                                .findDatasetSchemaIdById(Long.parseLong(datasetIdFromotherSchemas)),
+                        Long.parseLong(datasetIdFromotherSchemas));
+            } catch (NumberFormatException e) {
+                LOG.error("Error validating SQL rule, processing the sentence {}. Message {}",
+                        query, e.getMessage(), e);
+                throw e;
+            }
         }
-      }
+        return datasetSchamasMap;
     }
-    return datasetSchamasMap;
-  }
-
-  /**
-   * Gets the list of datasets on query.
-   *
-   * @param query the query
-   * @return the list of datasets on query
-   */
-  private List<String> getListOfDatasetsOnQuery(String query) {
-    List<String> datasetsIdList = new ArrayList<>();
-    String[] words = query.split("\\s+");
-    for (String word : words) {
-      if (word.contains(DATASET)) {
-        String datasetId = word.substring(word.indexOf(DATASET) + 8, word.indexOf('.'));
-        datasetsIdList.add(datasetId);
-      }
+    
+    /**
+     * Gets the ids of all datasets referenced in the query ("dataset_<id>", in any letter case).
+     *
+     * @param query the query
+     * @return the list of datasets on query
+     */
+    private List<String> getListOfDatasetsOnQuery(String query) {
+        List<String> datasetsIdList = new ArrayList<>();
+        Matcher matcher = DATASET_REFERENCE.matcher(query);
+        while (matcher.find()) {
+            datasetsIdList.add(matcher.group(1));
+        }
+        return datasetsIdList;
     }
-    return datasetsIdList;
-  }
 
 
   /**

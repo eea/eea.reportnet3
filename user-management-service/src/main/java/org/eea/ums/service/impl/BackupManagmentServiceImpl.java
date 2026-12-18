@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,7 +64,7 @@ public class BackupManagmentServiceImpl implements BackupManagmentService {
     List<CredentialRepresentation> credentials = new ArrayList<>();
     CredentialRepresentation credential = new CredentialRepresentation();
     credential.setType("password");
-    credential.setTemporary(false);
+    credential.setTemporary(true);
     credential.setValue("1234");
     credentials.add(credential);
 
@@ -175,6 +176,7 @@ public class BackupManagmentServiceImpl implements BackupManagmentService {
       newUser.setEmail(row.getCell(3).getStringCellValue());
       newUser.setEmailVerified(false);
       newUser.setCredentials(credentials);
+      newUser.setRequiredActions(Collections.singletonList("UPDATE_PASSWORD"));
       newUser.setAccess(access);
       newUser.setRealmRoles(realmRoles);
       String groups = row.getCell(4).getStringCellValue();

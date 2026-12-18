@@ -1287,6 +1287,7 @@ public class DatasetSchemaControllerImpl implements DatasetSchemaController {
       LOG.error("Error when creating unique constraint because uniqueConstraint object is null");
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, EEAErrorMessage.UNREPORTED_DATA);
     }
+    checkSchemaInDataflow(toDataflowId(uniqueConstraint.getDataflowId()), uniqueConstraint.getDatasetSchemaId());
     try {
       dataschemaService.createUniqueConstraint(uniqueConstraint);
     } catch (Exception e) {
@@ -1315,6 +1316,7 @@ public class DatasetSchemaControllerImpl implements DatasetSchemaController {
           example = "5cf0e9b3b793310e9ceca190") @PathVariable("uniqueConstraintId") String uniqueConstraintId,
                                      @ApiParam(type = "Long", value = "Dataflow Id",
                                              example = "0") @PathVariable("dataflowId") Long dataflowId) {
+    checkConstraintInDataflow(dataflowId, uniqueConstraintId, null);
     try {
       dataschemaService.deleteUniqueConstraint(uniqueConstraintId);
     } catch (EEAException e) {
@@ -1358,6 +1360,9 @@ public class DatasetSchemaControllerImpl implements DatasetSchemaController {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
               EEAErrorMessage.UNREPORTED_FIELDSCHEMAS);
     }
+    checkSchemaInDataflow(toDataflowId(uniqueConstraint.getDataflowId()), uniqueConstraint.getDatasetSchemaId());
+    checkConstraintInDataflow(toDataflowId(uniqueConstraint.getDataflowId()), uniqueConstraint.getUniqueId(),
+        uniqueConstraint.getDatasetSchemaId());
 
     try {
       dataschemaService.updateUniqueConstraint(uniqueConstraint);
@@ -1654,6 +1659,7 @@ public class DatasetSchemaControllerImpl implements DatasetSchemaController {
                                                            example = "5cf0e9b3b793310e9ceca190") @RequestParam(value = "tableSchemaId",
                                                            required = false) final String tableSchemaId) {
 
+    checkSchemaOfDataset(datasetId, datasetSchemaId);
     try {
       LOG.info("Exporting field schemas for datasetId {} and tableSchemaId {}", datasetId, tableSchemaId);
       String fileName = "fieldschemas_export_dataset_" + datasetId + ".csv";
@@ -1729,6 +1735,7 @@ public class DatasetSchemaControllerImpl implements DatasetSchemaController {
                                  @ApiParam(type = "Boolean", value = "Replace current definition",
                                          example = "true") @RequestParam(value = "replace", required = false) Boolean replace) {
 
+    checkSchemaOfDataset(datasetId, datasetSchemaId);
     UserNotificationContentVO userNotificationContentVO = new UserNotificationContentVO();
     userNotificationContentVO.setDatasetId(datasetId);
     notificationControllerZuul.createUserNotificationPrivate("IMPORT_TABLE_SCHEMA_INIT",
@@ -1830,6 +1837,81 @@ public class DatasetSchemaControllerImpl implements DatasetSchemaController {
   public ResponseEntity<byte[]> exportFieldSchemasFromDatasetLegacy(@ApiParam(type = "Long",
           value = "Dataset Id", example = "0") @PathVariable("datasetId") Long datasetId) {
     return this.exportFieldSchemasFromDataset(datasetId);
+  }
+
+  /**
+   * Converts the dataflow id sent as text in a unique constraint; null when it is not a number.
+   *
+   * @param dataflowId the dataflow id as text
+   * @return the dataflow id, or null
+   */
+  private static Long toDataflowId(String dataflowId) {
+    try {
+      return dataflowId == null ? null : Long.valueOf(dataflowId.trim());
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Checks that the dataset schema is a design schema of the authorised dataflow.
+   *
+   * @param dataflowId the authorised dataflow id
+   * @param datasetSchemaId the dataset schema id
+   */
+  private void checkSchemaInDataflow(Long dataflowId, String datasetSchemaId) {
+    boolean inDataflow = dataflowId != null && datasetSchemaId != null
+        && designDatasetService.getDesignDataSetIdByDataflowId(dataflowId).stream()
+            .anyMatch(design -> datasetSchemaId.equals(design.getDatasetSchema()));
+    if (!inDataflow) {
+      LOG.error("Dataset schema {} does not belong to dataflow {}", datasetSchemaId, dataflowId);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, EEAErrorMessage.FORBIDDEN);
+    }
+  }
+
+  /**
+   * Checks that the stored unique constraint belongs to a design schema of the authorised
+   * dataflow and, when given, to the dataset schema of the request.
+   *
+   * @param dataflowId the authorised dataflow id
+   * @param uniqueId the unique constraint id
+   * @param requestDatasetSchemaId the dataset schema id of the request, or null
+   */
+  private void checkConstraintInDataflow(Long dataflowId, String uniqueId,
+      String requestDatasetSchemaId) {
+    UniqueConstraintVO storedConstraint;
+    try {
+      storedConstraint = dataschemaService.getUniqueConstraint(uniqueId);
+    } catch (EEAException | IllegalArgumentException e) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+          EEAErrorMessage.IDUNQUECONSTRAINT_INCORRECT);
+    }
+    checkSchemaInDataflow(dataflowId, storedConstraint.getDatasetSchemaId());
+    if (requestDatasetSchemaId != null
+        && !requestDatasetSchemaId.equals(storedConstraint.getDatasetSchemaId())) {
+      LOG.error("Unique constraint {} does not belong to dataset schema {}", uniqueId,
+          requestDatasetSchemaId);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, EEAErrorMessage.FORBIDDEN);
+    }
+  }
+
+  /**
+   * Checks that the dataset schema is the schema of the authorised dataset.
+   *
+   * @param datasetId the authorised dataset id
+   * @param datasetSchemaId the dataset schema id
+   */
+  private void checkSchemaOfDataset(Long datasetId, String datasetSchemaId) {
+    String schemaOfDataset;
+    try {
+      schemaOfDataset = dataschemaService.getDatasetSchemaId(datasetId);
+    } catch (EEAException e) {
+      schemaOfDataset = null;
+    }
+    if (datasetSchemaId == null || !datasetSchemaId.equals(schemaOfDataset)) {
+      LOG.error("Dataset schema {} is not the schema of dataset {}", datasetSchemaId, datasetId);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, EEAErrorMessage.FORBIDDEN);
+    }
   }
 
   /**

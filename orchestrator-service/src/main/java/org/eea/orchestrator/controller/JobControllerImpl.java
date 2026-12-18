@@ -29,7 +29,11 @@ import org.eea.orchestrator.service.JobProcessService;
 import org.eea.orchestrator.service.JobService;
 import org.eea.orchestrator.service.impl.JobProcessServiceImpl;
 import org.eea.orchestrator.utils.JobUtils;
+import org.eea.interfaces.controller.ums.UserManagementController.UserManagementControllerZull;
+import org.eea.security.authorization.ObjectAccessRoleEnum;
+import org.eea.security.jwt.expression.EeaSecurityExpressionRoot;
 import org.eea.security.jwt.utils.AuthenticationDetails;
+import org.eea.security.jwt.utils.EntityAccessService;
 import org.eea.thread.ThreadPropertiesManager;
 import org.eea.utils.UtilityClass;
 import org.slf4j.Logger;
@@ -89,6 +93,12 @@ public class JobControllerImpl implements JobController {
 
     @Autowired
     private JobUtils jobUtils;
+
+    @Autowired
+    private UserManagementControllerZull userManagementControllerZull;
+
+    @Autowired
+    private EntityAccessService entityAccessService;
 
     /** The valid columns. */
     List<String> validColumns = Arrays.asList("jobId", "creatorUsername", "jobType", "dataflowId", "providerId", "providerName", "datasetId",
@@ -262,6 +272,11 @@ public class JobControllerImpl implements JobController {
             }
 
             List<Long> datasetIds = dataSetMetabaseControllerZuul.getDatasetIdsByDataflowIdAndDataProviderId(dataflowId, dataProviderId);
+            if (!isAdminOrLeadReporterOf(datasetIds)) {
+                LOG.error("User {} is not a lead reporter of providerId {} in dataflowId {}. Release refused", username, dataProviderId, dataflowId);
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        String.format("Not a lead reporter of provider %s in dataflow %s", dataProviderId, dataflowId));
+            }
             Map<String, Object> parameters = new HashMap<>();
             parameters.put("dataflowId", dataflowId);
             parameters.put("dataProviderId", dataProviderId);
@@ -288,6 +303,21 @@ public class JobControllerImpl implements JobController {
             LOG.error("Unexpected error! Could not add release job for dataflowId {}, providerId {} and creator {}. Error: {}", dataflowId, dataProviderId, username, e);
             throw e;
         }
+    }
+
+    /**
+     * Whether the caller is an admin or a lead reporter of the provider being released. The dataflow role
+     * in @PreAuthorize is shared by every provider; a provider's lead reporters hold DATASET_LEAD_REPORTER
+     * on that provider's reporting datasets (RepresentativeServiceImpl.modifyLeadReporterPermissions).
+     */
+    private boolean isAdminOrLeadReporterOf(List<Long> datasetIds) {
+        EeaSecurityExpressionRoot securityExpressionRoot = new EeaSecurityExpressionRoot(
+                SecurityContextHolder.getContext().getAuthentication(), userManagementControllerZull, entityAccessService);
+        if (securityExpressionRoot.hasRole("ADMIN")) {
+            return true;
+        }
+        return datasetIds != null && datasetIds.stream().anyMatch(
+                datasetId -> securityExpressionRoot.secondLevelAuthorize(datasetId, ObjectAccessRoleEnum.DATASET_LEAD_REPORTER));
     }
 
     @Override
@@ -723,12 +753,41 @@ public class JobControllerImpl implements JobController {
     @PutMapping(value = "/cancelJob/{jobId}")
     public void cancelJob(@PathVariable("jobId") Long jobId, @RequestParam(value = "dataflowId") Long dataflowId, @RequestParam(value = "datasetId", required = false) Long datasetId,
                           @RequestParam(value="jobInfo", required = false) JobInfoEnum jobInfo, @RequestParam(value="jobShouldFail", required = false) Boolean jobShouldFail) throws Exception {
+        // The roles were checked on dataflowId/datasetId, so the job must belong to them
+        JobVO job = jobService.findById(jobId);
+        if (job == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, String.format("Job %s not found", jobId));
+        }
+        if (!isJobOf(job, dataflowId, datasetId)) {
+            LOG.error("Job {} does not belong to dataflowId {} and datasetId {}. Cancel refused", jobId, dataflowId, datasetId);
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    String.format("Job %s does not belong to dataflow %s and dataset %s", jobId, dataflowId, datasetId));
+        }
         try {
             jobService.cancelJob(jobId, jobInfo, jobShouldFail);
         } catch (Exception e) {
             LOG.error("Error while cancelling job with id {}, error is {}", jobId, e.getMessage());
             throw e;
         }
+    }
+
+    /**
+     * Whether the job belongs to the dataflow and, if sent, the dataset the caller was authorized on.
+     * Release jobs have no dataset: then the dataset must be of the job's dataflow and provider.
+     */
+    private boolean isJobOf(JobVO job, Long dataflowId, Long datasetId) {
+        if (!Objects.equals(dataflowId, job.getDataflowId())) {
+            return false;
+        }
+        if (datasetId == null) {
+            return true;
+        }
+        if (job.getDatasetId() != null) {
+            return datasetId.equals(job.getDatasetId());
+        }
+        DataSetMetabaseVO dataset = dataSetMetabaseControllerZuul.findDatasetMetabaseById(datasetId);
+        return dataset != null && Objects.equals(job.getDataflowId(), dataset.getDataflowId())
+                && Objects.equals(job.getProviderId(), dataset.getDataProviderId());
     }
 
     /**
@@ -914,6 +973,17 @@ public class JobControllerImpl implements JobController {
         try{
             LOG.info("Import job {} is stuck in status QUEUED with error: {}", jobId, error);
             JobVO job = findJobById(jobId);
+            if (job == null) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, String.format("Job %s not found", jobId));
+            }
+            // only the user whose upload failed (the import's creator) or an admin can fail the import
+            String username = SecurityContextHolder.getContext().getAuthentication().getName();
+            boolean isAdmin = SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream()
+                    .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
+            if (!isAdmin && !Objects.equals(username, job.getCreatorUsername())) {
+                LOG.error("User {} is not the creator of import job {}. Stuck import handling refused", username, jobId);
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, String.format("Job %s was not created by the current user", jobId));
+            }
             if(!job.getJobStatus().equals(JobStatusEnum.QUEUED) || !job.getJobType().equals(JobTypeEnum.IMPORT)){
                 throw new Exception("Wrong type or status of job");
             }

@@ -1918,7 +1918,7 @@ export const Dataset = ({ isReferenceDatasetReferenceDataflow }) => {
             className={styles.text}
             dangerouslySetInnerHTML={{
               __html: TextUtils.parseText(resourcesContext.messages['importPreviousDataConfirm'], {
-                importName: selectedCustomImportIntegration.name
+                importName: TextUtils.escapeHtml(selectedCustomImportIntegration.name)
               })
             }}></div>
           <div className={styles.checkboxWrapper}>

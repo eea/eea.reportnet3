@@ -14,10 +14,13 @@ import org.eea.interfaces.vo.dataset.CreateSnapshotVO;
 import org.eea.interfaces.vo.dataset.DataSetMetabaseVO;
 import org.eea.interfaces.vo.dataset.ReportingDatasetVO;
 import org.eea.interfaces.vo.lock.LockVO;
+import org.eea.interfaces.vo.lock.enums.LockSignature;
 import org.eea.interfaces.vo.metabase.SnapshotVO;
 import org.eea.interfaces.vo.recordstore.enums.ProcessStatusEnum;
 import org.eea.interfaces.vo.recordstore.enums.ProcessTypeEnum;
 import org.eea.lock.service.LockService;
+import org.eea.utils.LiteralConstants;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -36,7 +39,9 @@ import javax.servlet.http.HttpServletResponse;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -177,6 +182,7 @@ public class DatasetSnapshotControllerImplTest {
    */
   @Test
   public void testDeleteSnapshots() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(snapshotOfDataset(1L));
 
     datasetSnapshotControllerImpl.deleteSnapshot(1L, 1L);
     Mockito.verify(datasetSnapshotService, times(1)).removeSnapshot(Mockito.any(), Mockito.any());
@@ -189,6 +195,7 @@ public class DatasetSnapshotControllerImplTest {
    */
   @Test
   public void testDeleteSnapshotsLegacy() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(snapshotOfDataset(1L));
 
     datasetSnapshotControllerImpl.deleteSnapshotLegacy(1L, 1L);
     Mockito.verify(datasetSnapshotService, times(1)).removeSnapshot(Mockito.any(), Mockito.any());
@@ -223,6 +230,7 @@ public class DatasetSnapshotControllerImplTest {
    */
   @Test(expected = ResponseStatusException.class)
   public void testDeleteSnapshotsException2() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(snapshotOfDataset(1L));
 
     doThrow(new EEAException()).when(datasetSnapshotService).removeSnapshot(Mockito.any(),
         Mockito.any());
@@ -236,6 +244,7 @@ public class DatasetSnapshotControllerImplTest {
    */
   @Test
   public void testRestoreSnapshot() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(snapshotOfDataset(1L));
     Mockito.doNothing().when(notificationControllerZuul)
         .createUserNotificationPrivate(Mockito.anyString(), Mockito.any());
 
@@ -250,6 +259,7 @@ public class DatasetSnapshotControllerImplTest {
     datasetSnapshotControllerImpl.restoreSnapshot(1L, 1L);
     Mockito.verify(datasetSnapshotService, times(1)).restoreSnapshot(Mockito.any(), Mockito.any(),
         Mockito.any(), Mockito.any());
+    Mockito.verify(lockService, Mockito.never()).removeLockByCriteria(restoreLockOfDataset(1L));
   }
 
   /**
@@ -284,6 +294,7 @@ public class DatasetSnapshotControllerImplTest {
    */
   @Test(expected = ResponseStatusException.class)
   public void testRestoreSnapshotsException2() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(snapshotOfDataset(1L));
     Mockito.doNothing().when(notificationControllerZuul)
         .createUserNotificationPrivate(Mockito.anyString(), Mockito.any());
 
@@ -518,6 +529,7 @@ public class DatasetSnapshotControllerImplTest {
    */
   @Test(expected = ResponseStatusException.class)
   public void testRestoreSnapshotLockVONotNull() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(snapshotOfDataset(1L));
     LockVO importLockVO = new LockVO();
 
     Mockito.doNothing().when(notificationControllerZuul)
@@ -537,6 +549,105 @@ public class DatasetSnapshotControllerImplTest {
       assertEquals(HttpStatus.LOCKED, e.getStatus());
       throw e;
     }
+  }
+
+  /**
+   * Delete snapshot of another dataset is forbidden.
+   *
+   * @throws Exception the exception
+   */
+  @Test
+  public void deleteSnapshotOfOtherDatasetForbiddenTest() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(snapshotOfDataset(2L));
+    try {
+      datasetSnapshotControllerImpl.deleteSnapshot(1L, 1L);
+      Assert.fail("Expected 403");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(datasetSnapshotService, Mockito.never()).removeSnapshot(Mockito.any(),
+        Mockito.any());
+  }
+
+  /**
+   * Delete snapshot legacy of another dataset is forbidden.
+   *
+   * @throws Exception the exception
+   */
+  @Test
+  public void deleteSnapshotLegacyOfOtherDatasetForbiddenTest() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(snapshotOfDataset(2L));
+    try {
+      datasetSnapshotControllerImpl.deleteSnapshotLegacy(1L, 1L);
+      Assert.fail("Expected 403");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(datasetSnapshotService, Mockito.never()).removeSnapshot(Mockito.any(),
+        Mockito.any());
+  }
+
+  /**
+   * Delete snapshot that does not exist is forbidden.
+   *
+   * @throws Exception the exception
+   */
+  @Test
+  public void deleteSnapshotNotFoundForbiddenTest() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(null);
+    try {
+      datasetSnapshotControllerImpl.deleteSnapshot(1L, 1L);
+      Assert.fail("Expected 403");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(datasetSnapshotService, Mockito.never()).removeSnapshot(Mockito.any(),
+        Mockito.any());
+  }
+
+  /**
+   * Restore snapshot of another dataset is forbidden: no notification, no process, no restore.
+   *
+   * @throws Exception the exception
+   */
+  @Test
+  public void restoreSnapshotOfOtherDatasetForbiddenTest() throws Exception {
+    Mockito.when(datasetSnapshotService.getById(1L)).thenReturn(snapshotOfDataset(2L));
+    try {
+      datasetSnapshotControllerImpl.restoreSnapshot(1L, 1L);
+      Assert.fail("Expected 403");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verifyNoInteractions(notificationControllerZuul, processControllerZuul);
+    Mockito.verify(datasetSnapshotService, Mockito.never()).restoreSnapshot(Mockito.any(),
+        Mockito.any(), Mockito.any(), Mockito.any());
+    Mockito.verify(lockService, times(1)).removeLockByCriteria(restoreLockOfDataset(1L));
+  }
+
+  /**
+   * Criteria of the restore lock of a dataset, as created by the lock aspect.
+   *
+   * @param datasetId the dataset id
+   * @return the lock criteria
+   */
+  private Map<String, Object> restoreLockOfDataset(Long datasetId) {
+    Map<String, Object> criteria = new HashMap<>();
+    criteria.put(LiteralConstants.SIGNATURE, LockSignature.RESTORE_SNAPSHOT.getValue());
+    criteria.put(LiteralConstants.DATASETID, datasetId);
+    return criteria;
+  }
+
+  /**
+   * Snapshot of the given dataset.
+   *
+   * @param datasetId the dataset id
+   * @return the snapshot VO
+   */
+  private SnapshotVO snapshotOfDataset(Long datasetId) {
+    SnapshotVO snapshot = new SnapshotVO();
+    snapshot.setDatasetId(datasetId);
+    return snapshot;
   }
 
   /**

@@ -458,7 +458,7 @@ export const WebformRecord = ({
                   className={styles.nonExistTable}
                   dangerouslySetInnerHTML={{
                     __html: TextUtils.parseText(resourcesContext.messages['tableIsNotCreated'], {
-                      tableName: element.name
+                      tableName: TextUtils.escapeHtml(element.name)
                     })
                   }}
                 />
@@ -469,7 +469,7 @@ export const WebformRecord = ({
                   className={styles.nonExistTable}
                   dangerouslySetInnerHTML={{
                     __html: TextUtils.parseText(resourcesContext.messages['mandatoryTableMessage'], {
-                      tableName: element.name
+                      tableName: TextUtils.escapeHtml(element.name)
                     })
                   }}
                 />

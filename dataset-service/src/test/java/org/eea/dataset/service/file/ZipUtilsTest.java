@@ -1,6 +1,7 @@
 package org.eea.dataset.service.file;
 
 import static org.mockito.Mockito.times;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.bson.types.ObjectId;
+import org.eea.dataset.exception.ZipLimitExceededException;
 import org.eea.dataset.persistence.metabase.domain.DesignDataset;
 import org.eea.dataset.persistence.schemas.domain.DataSetSchema;
 import org.eea.dataset.persistence.schemas.domain.rule.RulesSchema;
@@ -33,6 +35,7 @@ import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 
@@ -145,6 +148,18 @@ public class ZipUtilsTest {
 
     Assert.assertNotNull(zipUtils.unZipImportSchema(multipartFile.getInputStream(),
         multipartFile.getOriginalFilename()));
+  }
+
+  /**
+   * VG-049: a schema ZIP whose only (and so last) file unzips over the limit is refused, even though
+   * the qcrules reader only logs its errors.
+   */
+  @Test(expected = ZipLimitExceededException.class)
+  public void unzipSchemaOverLimitThrowsTest() throws EEAException, IOException {
+    ReflectionTestUtils.setField(zipUtils, "schemaZipMaxEntryBytes", 1024L);
+    byte[] bomb = BoundedZipInputStreamTest.zip("bomb.qcrules", BoundedZipInputStreamTest.bytes(4096));
+
+    zipUtils.unZipImportSchema(new ByteArrayInputStream(bomb), "file.zip");
   }
 
   @Test

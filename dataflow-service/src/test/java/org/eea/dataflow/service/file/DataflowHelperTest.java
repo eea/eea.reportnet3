@@ -2,8 +2,11 @@ package org.eea.dataflow.service.file;
 
 import static org.junit.Assert.assertNotNull;
 import static org.mockito.Mockito.times;
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -12,6 +15,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.commons.io.FileUtils;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.eea.dataflow.persistence.domain.Dataflow;
 import org.eea.dataflow.persistence.repository.DataflowRepository;
 import org.eea.exception.EEAException;
@@ -203,6 +209,100 @@ public class DataflowHelperTest {
   @Test
   public void downloadPublicSchemaInformationTest() throws EEAException, IOException {
     assertNotNull(dataflowHelper.downloadPublicSchemaInformation(1L));
+  }
+
+  @Test
+  public void downloadPublicSchemaInformationSkipsSchemasNotAvailableInPublicTest()
+      throws IOException {
+    mockPublicAndNotPublicSchemas();
+
+    byte[] file = dataflowHelper.downloadPublicSchemaInformation(1L);
+
+    List<String> schemaNames = readSchemaNames(new ByteArrayInputStream(file));
+    Assert.assertTrue(schemaNames.contains("publicSchema"));
+    Assert.assertFalse(schemaNames.contains("notPublicSchema"));
+  }
+
+  @Test
+  public void downloadPublicSchemaInformationSkipsSchemasNotFoundTest() throws IOException {
+    mockPublicSchemaAnd(null);
+
+    byte[] file = dataflowHelper.downloadPublicSchemaInformation(1L);
+
+    List<String> schemaNames = readSchemaNames(new ByteArrayInputStream(file));
+    Assert.assertTrue(schemaNames.contains("publicSchema"));
+    Assert.assertFalse(schemaNames.contains("notPublicSchema"));
+  }
+
+  @Test
+  public void exportSchemaInformationKeepsSchemasNotAvailableInPublicTest()
+      throws EEAException, IOException {
+    UserDetails userDetails = EeaUserDetails.create("user",
+        new HashSet<>(Arrays.asList(ObjectAccessRoleEnum.DATAFLOW_CUSTODIAN.getAccessRole(1L))));
+    SecurityContextHolder.clearContext();
+    SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+        userDetails, "password", userDetails.getAuthorities()));
+    mockPublicAndNotPublicSchemas();
+
+    dataflowHelper.exportSchemaInformation(1L);
+
+    File[] files = new File("./dataflow-1-Schema_Information").listFiles();
+    Assert.assertEquals(1, files.length);
+    try (InputStream in = new FileInputStream(files[0])) {
+      List<String> schemaNames = readSchemaNames(in);
+      Assert.assertTrue(schemaNames.contains("publicSchema"));
+      Assert.assertTrue(schemaNames.contains("notPublicSchema"));
+    }
+  }
+
+  private void mockPublicAndNotPublicSchemas() {
+    DataSetSchemaVO notPublicSchema = new DataSetSchemaVO();
+    notPublicSchema.setTableSchemas(new ArrayList<>());
+    notPublicSchema.setAvailableInPublic(false);
+    mockPublicSchemaAnd(notPublicSchema);
+  }
+
+  private void mockPublicSchemaAnd(DataSetSchemaVO notPublicSchema) {
+    Dataflow df = new Dataflow();
+    df.setId(1L);
+    Mockito.when(dataflowRepository.findById(1L)).thenReturn(Optional.of(df));
+
+    List<DesignDatasetVO> listDesignDatasetVO = new ArrayList<>();
+    DesignDatasetVO publicDesignDataset = new DesignDatasetVO();
+    publicDesignDataset.setId(1L);
+    publicDesignDataset.setDataSetName("publicSchema");
+    listDesignDatasetVO.add(publicDesignDataset);
+    DesignDatasetVO notPublicDesignDataset = new DesignDatasetVO();
+    notPublicDesignDataset.setId(2L);
+    notPublicDesignDataset.setDataSetName("notPublicSchema");
+    listDesignDatasetVO.add(notPublicDesignDataset);
+    Mockito.when(datasetMetabaseControllerZuul.findDesignDataSetIdByDataflowId(1L))
+        .thenReturn(listDesignDatasetVO);
+
+    DataSetSchemaVO publicSchema = new DataSetSchemaVO();
+    publicSchema.setTableSchemas(new ArrayList<>());
+    publicSchema.setAvailableInPublic(true);
+    Mockito.when(datasetSchemaControllerZuul.findDataSchemaByDatasetIdPrivate(1L))
+        .thenReturn(publicSchema);
+    Mockito.when(datasetSchemaControllerZuul.findDataSchemaByDatasetIdPrivate(2L))
+        .thenReturn(notPublicSchema);
+
+    RulesSchemaVO rulesSchemaVO = new RulesSchemaVO();
+    rulesSchemaVO.setRules(new ArrayList<>());
+    Mockito.when(rulesControllerZuul.findRuleSchemaByDatasetIdPrivate(Mockito.any(), Mockito.any()))
+        .thenReturn(rulesSchemaVO);
+  }
+
+  private List<String> readSchemaNames(InputStream in) throws IOException {
+    List<String> names = new ArrayList<>();
+    try (Workbook workbook = new XSSFWorkbook(in)) {
+      for (Row row : workbook.getSheet("Tables & Fields")) {
+        if (null != row.getCell(0)) {
+          names.add(row.getCell(0).getStringCellValue());
+        }
+      }
+    }
+    return names;
   }
 
   @After

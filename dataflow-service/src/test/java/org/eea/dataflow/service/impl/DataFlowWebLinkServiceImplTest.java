@@ -232,7 +232,7 @@ public class DataFlowWebLinkServiceImplTest {
     when(dataflowRepository.findDataflowByWeblinks_Id(Mockito.anyLong())).thenReturn(dataflow);
     doThrow(EmptyResultDataAccessException.class).when(webLinkRepository).deleteById(Mockito.any());
     try {
-      dataflowServiceWebLinkImpl.removeWebLink(1L);
+      dataflowServiceWebLinkImpl.removeWebLink(1L, 1L);
     } catch (EntityNotFoundException e) {
       assertEquals(EEAErrorMessage.ID_LINK_INCORRECT, e.getMessage());
       throw e;
@@ -247,7 +247,7 @@ public class DataFlowWebLinkServiceImplTest {
   @Test(expected = EntityNotFoundException.class)
   public void removeWebLinkDfNotFoundTest() throws EEAException {
     try {
-      dataflowServiceWebLinkImpl.removeWebLink(1L);
+      dataflowServiceWebLinkImpl.removeWebLink(1L, 1L);
     } catch (EntityNotFoundException e) {
       assertEquals(EEAErrorMessage.DATAFLOW_NOTFOUND, e.getMessage());
       throw e;
@@ -262,7 +262,7 @@ public class DataFlowWebLinkServiceImplTest {
   @Test
   public void removeWebLink() throws EEAException {
     when(dataflowRepository.findDataflowByWeblinks_Id(Mockito.anyLong())).thenReturn(dataflow);
-    dataflowServiceWebLinkImpl.removeWebLink(Mockito.anyLong());
+    dataflowServiceWebLinkImpl.removeWebLink(1L, 1L);
     Mockito.verify(webLinkRepository, times(1)).deleteById(Mockito.any());
   }
 
@@ -278,7 +278,7 @@ public class DataFlowWebLinkServiceImplTest {
     when(webLinkRepository.findById(Mockito.any())).thenReturn(Optional.empty());
     weblinkVO.setId(1L);
     try {
-      dataflowServiceWebLinkImpl.updateWebLink(weblinkVO);
+      dataflowServiceWebLinkImpl.updateWebLink(weblinkVO, 1L);
     } catch (EntityNotFoundException e) {
       assertEquals(EEAErrorMessage.ID_LINK_NOT_FOUND, e.getMessage());
       throw e;
@@ -295,7 +295,7 @@ public class DataFlowWebLinkServiceImplTest {
     when(dataflowWebLinkMapper.classToEntity(Mockito.any())).thenReturn(weblink);
     when(dataflowRepository.findDataflowByWeblinks_Id(Mockito.anyLong())).thenReturn(null);
     try {
-      dataflowServiceWebLinkImpl.updateWebLink(weblinkVO);
+      dataflowServiceWebLinkImpl.updateWebLink(weblinkVO, 1L);
     } catch (EntityNotFoundException e) {
       assertEquals(EEAErrorMessage.DATAFLOW_NOTFOUND, e.getMessage());
       throw e;
@@ -314,7 +314,7 @@ public class DataFlowWebLinkServiceImplTest {
     when(dataflowRepository.findDataflowByWeblinks_Id(Mockito.anyLong())).thenReturn(dataflow);
     when(webLinkRepository.findById(Mockito.any())).thenReturn(Optional.of(new Weblink()));
     weblinkVO.setId(1L);
-    dataflowServiceWebLinkImpl.updateWebLink(weblinkVO);
+    dataflowServiceWebLinkImpl.updateWebLink(weblinkVO, 1L);
     Mockito.verify(webLinkRepository, times(1)).findById(1L);
   }
 
@@ -413,7 +413,7 @@ public class DataFlowWebLinkServiceImplTest {
       when(dataflowWebLinkMapper.classToEntity(Mockito.any())).thenReturn(weblink);
       when(dataflowRepository.findDataflowByWeblinks_Id(Mockito.anyLong())).thenReturn(dataflow);
       weblinkVO.setId(1L);
-      dataflowServiceWebLinkImpl.updateWebLink(weblinkVO);
+      dataflowServiceWebLinkImpl.updateWebLink(weblinkVO, 1L);
       Mockito.verify(webLinkRepository, times(1)).findById(1L);
     } catch (WrongDataExceptions e) {
       assertNotNull(e);
@@ -433,9 +433,35 @@ public class DataFlowWebLinkServiceImplTest {
       weblink2.setId(3L);
       when(webLinkRepository.findByUrlAndDescriptionAndDataflowId(Mockito.anyString(),
           Mockito.anyString(), Mockito.anyLong())).thenReturn(Optional.of(weblink2));
-      dataflowServiceWebLinkImpl.updateWebLink(weblinkVO);
+      dataflowServiceWebLinkImpl.updateWebLink(weblinkVO, 1L);
     } catch (EEAException e) {
       assertNotNull(e);
+      throw e;
+    }
+  }
+
+  @Test(expected = EntityNotFoundException.class)
+  public void removeWebLinkOfOtherDataflowTest() throws EEAException {
+    when(dataflowRepository.findDataflowByWeblinks_Id(Mockito.anyLong())).thenReturn(dataflow);
+    try {
+      dataflowServiceWebLinkImpl.removeWebLink(1L, 2L);
+    } catch (EntityNotFoundException e) {
+      assertEquals(EEAErrorMessage.ID_LINK_NOT_FOUND, e.getMessage());
+      Mockito.verify(webLinkRepository, Mockito.never()).deleteById(Mockito.any());
+      throw e;
+    }
+  }
+
+  @Test(expected = EntityNotFoundException.class)
+  public void updateWebLinkOfOtherDataflowTest() throws EEAException {
+    when(dataflowWebLinkMapper.classToEntity(Mockito.any())).thenReturn(weblink);
+    when(dataflowRepository.findDataflowByWeblinks_Id(Mockito.anyLong())).thenReturn(dataflow);
+    weblinkVO.setId(1L);
+    try {
+      dataflowServiceWebLinkImpl.updateWebLink(weblinkVO, 2L);
+    } catch (EntityNotFoundException e) {
+      assertEquals(EEAErrorMessage.ID_LINK_NOT_FOUND, e.getMessage());
+      Mockito.verify(webLinkRepository, Mockito.never()).save(Mockito.any());
       throw e;
     }
   }

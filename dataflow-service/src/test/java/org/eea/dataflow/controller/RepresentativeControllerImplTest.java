@@ -214,6 +214,7 @@ public class RepresentativeControllerImplTest {
    */
   @Test
   public void deleteRepresentativeExceptionTest() throws EEAException {
+    when(representativeService.authorizeByRepresentativeId(Mockito.any())).thenReturn(true);
     doThrow(new EEAException()).when(representativeService)
         .deleteDataflowRepresentative(Mockito.any());
     try {
@@ -231,8 +232,26 @@ public class RepresentativeControllerImplTest {
    */
   @Test
   public void deleteRepresentativeSuccessTest() throws EEAException {
+    when(representativeService.authorizeByRepresentativeId(1L)).thenReturn(true);
     representativeControllerImpl.deleteRepresentative(1L, 0L);
     Mockito.verify(representativeService, times(1)).deleteDataflowRepresentative(Mockito.any());
+  }
+
+  /**
+   * A representative of another dataflow cannot be deleted.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void deleteRepresentativeOfAnotherDataflowForbiddenTest() throws EEAException {
+    when(representativeService.authorizeByRepresentativeId(1L)).thenReturn(false);
+    try {
+      representativeControllerImpl.deleteRepresentative(1L, 0L);
+      fail("Expected 403");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(representativeService, times(0)).deleteDataflowRepresentative(Mockito.any());
   }
 
   /**
@@ -577,12 +596,26 @@ public class RepresentativeControllerImplTest {
 
   @Test
   public void deleteLeadReporterTest() throws EEAException {
+    when(representativeService.authorizeByLeadReporterId(0L)).thenReturn(true);
     representativeControllerImpl.deleteLeadReporter(0L, 0L);
     Mockito.verify(representativeService, times(1)).deleteLeadReporter(Mockito.any());
   }
 
+  @Test
+  public void deleteLeadReporterOfAnotherDataflowForbiddenTest() throws EEAException {
+    when(representativeService.authorizeByLeadReporterId(1L)).thenReturn(false);
+    try {
+      representativeControllerImpl.deleteLeadReporter(1L, 0L);
+      fail("Expected 403");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+    Mockito.verify(representativeService, times(0)).deleteLeadReporter(Mockito.any());
+  }
+
   @Test(expected = ResponseStatusException.class)
   public void deleteLeadReporterExceptionTest() throws EEAException {
+    when(representativeService.authorizeByLeadReporterId(1L)).thenReturn(true);
     doThrow(new EEAException()).when(representativeService).deleteLeadReporter(Mockito.any());
     try {
       representativeControllerImpl.deleteLeadReporter(1L, 0L);
@@ -593,9 +626,41 @@ public class RepresentativeControllerImplTest {
   }
 
   @Test
-  public void updateInternalRepresentativeTest() {
-    assertEquals(0L, representativeControllerImpl
-        .updateInternalRepresentative(new RepresentativeVO()).longValue());
+  public void updateInternalRepresentativeTest() throws EEAException {
+    RepresentativeVO representativeVO = new RepresentativeVO();
+    representativeVO.setId(1L);
+    representativeVO.setDataProviderId(2L);
+    representativeVO.setReceiptOutdated(true);
+    when(representativeService.updateRepresentativeReceipt(representativeVO)).thenReturn(1L);
+    assertEquals(1L,
+        representativeControllerImpl.updateInternalRepresentative(representativeVO).longValue());
+    // only the receipt flags can be updated, never the provider
+    verify(representativeService, times(1)).updateRepresentativeReceipt(representativeVO);
+    verify(representativeService, never()).updateDataflowRepresentative(Mockito.any());
+  }
+
+  @Test
+  public void updateInternalRepresentativeNotFoundTest() throws EEAException {
+    RepresentativeVO representativeVO = new RepresentativeVO();
+    representativeVO.setId(99L);
+    when(representativeService.updateRepresentativeReceipt(representativeVO))
+        .thenThrow(new EEAException(EEAErrorMessage.REPRESENTATIVE_NOT_FOUND));
+    try {
+      representativeControllerImpl.updateInternalRepresentative(representativeVO);
+      fail("expected 404");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+    }
+  }
+
+  @Test
+  public void updateInternalRepresentativeNullTest() {
+    try {
+      representativeControllerImpl.updateInternalRepresentative(null);
+      fail("expected 400");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+    }
   }
 
   @Test

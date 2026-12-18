@@ -5,6 +5,7 @@ import static org.mockito.Mockito.times;
 import java.util.Collection;
 import java.util.HashSet;
 import org.eea.dataflow.service.ContributorService;
+import org.eea.dataflow.service.RepresentativeService;
 import org.eea.dataflow.service.impl.DataflowServiceImpl;
 import org.eea.exception.EEAException;
 import org.eea.interfaces.controller.ums.UserManagementController.UserManagementControllerZull;
@@ -50,6 +51,10 @@ public class ContributorControllerImplTest {
   @Mock
   private DataflowServiceImpl dataflowService;
 
+  /** The representative service. */
+  @Mock
+  private RepresentativeService representativeService;
+
   /** The contributor VO write. */
   private ContributorVO contributorVOWrite;
 
@@ -81,6 +86,9 @@ public class ContributorControllerImplTest {
     userRepresentationVO = new UserRepresentationVO();
     userRepresentationVO.setEmail("write@reportnet.net");
     MockitoAnnotations.openMocks(this);
+    Mockito.lenient()
+        .when(representativeService.authorizeReporterManagement(Mockito.any(), Mockito.any()))
+        .thenReturn(true);
   }
 
   /**
@@ -580,5 +588,40 @@ public class ContributorControllerImplTest {
     contributorControllerImpl.validateReporters(1L, 1L);
     Mockito.verify(contributorService, times(1)).validateReporters(Mockito.anyLong(), Mockito.any(),
         Mockito.anyBoolean());
+  }
+
+  /**
+   * A lead reporter of another data provider cannot manage this provider's reporters.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void reporterManagementOfAnotherProviderForbiddenTest() throws EEAException {
+    Mockito.when(representativeService.authorizeReporterManagement(1L, 2L)).thenReturn(false);
+    ResponseStatusException[] errors = new ResponseStatusException[4];
+    try {
+      contributorControllerImpl.updateReporter(1L, 2L, contributorVORead);
+    } catch (ResponseStatusException e) {
+      errors[0] = e;
+    }
+    try {
+      contributorControllerImpl.deleteReporter(1L, 2L, contributorVORead);
+    } catch (ResponseStatusException e) {
+      errors[1] = e;
+    }
+    try {
+      contributorControllerImpl.findReportersByGroup(1L, 2L);
+    } catch (ResponseStatusException e) {
+      errors[2] = e;
+    }
+    try {
+      contributorControllerImpl.validateReporters(1L, 2L);
+    } catch (ResponseStatusException e) {
+      errors[3] = e;
+    }
+    for (ResponseStatusException error : errors) {
+      assertEquals(HttpStatus.FORBIDDEN, error.getStatus());
+    }
+    Mockito.verifyNoInteractions(contributorService);
   }
 }

@@ -17,6 +17,7 @@ import javax.servlet.http.HttpServletResponse;
 
 import com.netflix.hystrix.contrib.javanica.annotation.HystrixProperty;
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang.StringUtils;
 import org.eea.dataflow.service.DataflowService;
@@ -1217,6 +1218,7 @@ public class DataflowControllerImpl implements DataFlowController {
    */
   @Override
   @HystrixCommand
+  @PreAuthorize("secondLevelAuthorize(#dataflowId,'DATAFLOW_STEWARD','DATAFLOW_OBSERVER','DATAFLOW_STEWARD_SUPPORT','DATAFLOW_LEAD_REPORTER','DATAFLOW_REPORTER_WRITE','DATAFLOW_REPORTER_READ','DATAFLOW_CUSTODIAN','DATAFLOW_REQUESTER','DATAFLOW_EDITOR_WRITE','DATAFLOW_EDITOR_READ','DATAFLOW_NATIONAL_COORDINATOR') OR (hasAnyRole('DATA_CUSTODIAN','DATA_STEWARD') AND checkAccessReferenceEntity('DATAFLOW',#dataflowId)) OR hasAnyRole('ADMIN')")
   @GetMapping("/getPrivateDataflow/{dataflowId}")
   @ApiOperation(value = "Gets a private dataflow based on given Id", hidden = true)
   public DataflowPrivateVO getPrivateDataflowById(@ApiParam(value = "Dataflow Id",
@@ -1295,7 +1297,7 @@ public class DataflowControllerImpl implements DataFlowController {
    * @param dataflowId the dataflow id
    */
   @Override
-  @PreAuthorize("isAuthenticated()")
+  @PreAuthorize("secondLevelAuthorize(#dataflowId,'DATAFLOW_STEWARD','DATAFLOW_OBSERVER','DATAFLOW_STEWARD_SUPPORT','DATAFLOW_LEAD_REPORTER','DATAFLOW_REPORTER_WRITE','DATAFLOW_REPORTER_READ','DATAFLOW_CUSTODIAN','DATAFLOW_REQUESTER','DATAFLOW_EDITOR_WRITE','DATAFLOW_EDITOR_READ','DATAFLOW_NATIONAL_COORDINATOR') OR (hasAnyRole('DATA_CUSTODIAN','DATA_STEWARD') AND checkAccessReferenceEntity('DATAFLOW',#dataflowId)) OR hasAnyRole('ADMIN')")
   @PostMapping("/exportSchemaInformation/{dataflowId}")
   @ApiOperation(value = "Export a file with all Schema Information", hidden = true)
   public void exportSchemaInformation(
@@ -1327,13 +1329,15 @@ public class DataflowControllerImpl implements DataFlowController {
    * @param response the response
    */
   @Override
-  @PreAuthorize("isAuthenticated()")
+  @PreAuthorize("secondLevelAuthorize(#dataflowId,'DATAFLOW_STEWARD','DATAFLOW_OBSERVER','DATAFLOW_STEWARD_SUPPORT','DATAFLOW_LEAD_REPORTER','DATAFLOW_REPORTER_WRITE','DATAFLOW_REPORTER_READ','DATAFLOW_CUSTODIAN','DATAFLOW_REQUESTER','DATAFLOW_EDITOR_WRITE','DATAFLOW_EDITOR_READ','DATAFLOW_NATIONAL_COORDINATOR') OR (hasAnyRole('DATA_CUSTODIAN','DATA_STEWARD') AND checkAccessReferenceEntity('DATAFLOW',#dataflowId)) OR hasAnyRole('ADMIN')")
   @GetMapping("/downloadSchemaInformation/{dataflowId}")
   @ApiOperation(value = "Download a file with all Schema Information from a dataflow",
           hidden = true)
   public void downloadSchemaInformation(
           @ApiParam(value = "Dataflow Id", example = "0") @PathVariable("dataflowId") Long dataflowId,
           @RequestParam String fileName, HttpServletResponse response) {
+    // keep only the file name so the request cannot leave the dataflow's export folder
+    fileName = FilenameUtils.getName(fileName);
     try {
       LOG.info(
               "Downloading file generated when exporting Schema Information. DataflowId {}. Filename {}",

@@ -37,7 +37,7 @@ public interface DataflowWebLinkService {
    * @param webLinkId the web link id
    * @throws EEAException the EEA exception
    */
-  void removeWebLink(Long webLinkId) throws EEAException;
+  void removeWebLink(Long webLinkId, Long dataflowId) throws EEAException;
 
   /**
    * Update web link.
@@ -45,7 +45,7 @@ public interface DataflowWebLinkService {
    * @param weblinkVO the weblink VO
    * @throws EEAException the EEA exception
    */
-  void updateWebLink(WeblinkVO weblinkVO) throws EEAException;
+  void updateWebLink(WeblinkVO weblinkVO, Long dataflowId) throws EEAException;
 
   /**
    * Gets the all weblinks by dataflow id.

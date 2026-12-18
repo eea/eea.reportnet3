@@ -3,6 +3,7 @@ import { Fragment, useContext, useEffect, useState } from 'react';
 import { config } from 'conf';
 import { routes } from 'conf/routes';
 
+import DOMPurify from 'dompurify';
 import camelCase from 'lodash/camelCase';
 import isEmpty from 'lodash/isEmpty';
 import isNil from 'lodash/isNil';
@@ -79,14 +80,15 @@ export const NotificationsList = ({ isNotificationVisible, setIsNotificationVisi
   }, [columns]);
 
   const getValidUrl = (url = '') => {
-    const newUrl = window.decodeURIComponent(url).trim().replace(/\s/g, '');
+    if (url === '') {
+      return '';
+    }
 
-    if (/^(:\/\/)/.test(newUrl)) {
-      return `http${newUrl}`;
-    } else if (!/^(f|ht)tps?:\/\//i.test(newUrl)) {
-      return `//${newUrl}`;
-    } else {
-      return newUrl;
+    try {
+      const parsedUrl = new URL(url, window.location.origin);
+      return ['http:', 'https:'].includes(parsedUrl.protocol) ? parsedUrl.href : '';
+    } catch {
+      return '';
     }
   };
 
@@ -95,9 +97,11 @@ export const NotificationsList = ({ isNotificationVisible, setIsNotificationVisi
       return rowData.downloadButton;
     }
 
+    const validUrl = getValidUrl(rowData.redirectionUrl);
+
     return (
-      rowData.redirectionUrl !== '' && (
-        <a href={getValidUrl(rowData.redirectionUrl)} rel="noopener noreferrer" target="_self">
+      validUrl !== '' && (
+        <a href={validUrl} rel="noopener noreferrer" target="_self">
           {rowData.redirectionUrl}
         </a>
       )
@@ -108,7 +112,11 @@ export const NotificationsList = ({ isNotificationVisible, setIsNotificationVisi
     <label
       className={styles.label}
       dangerouslySetInnerHTML={{
-        __html: rowData.message
+        __html: DOMPurify.sanitize(rowData.message, {
+          ALLOWED_TAGS: ['a', 'strong'],
+          ALLOWED_ATTR: ['href', 'title'],
+          ALLOWED_URI_REGEXP: /^(?:https?:|\/)/i
+        })
       }}></label>
   );
 

@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.netflix.hystrix.contrib.javanica.annotation.HystrixProperty;
 import org.eea.dataflow.service.ContributorService;
+import org.eea.dataflow.service.RepresentativeService;
 import org.eea.dataflow.service.impl.DataflowServiceImpl;
 import org.eea.exception.EEAErrorMessage;
 import org.eea.exception.EEAException;
@@ -65,6 +66,10 @@ public class ContributorControllerImpl implements ContributorController {
    */
   @Autowired
   private ContributorService contributorService;
+
+  /** The representative service. */
+  @Autowired
+  private RepresentativeService representativeService;
 
   /**
    * The user management controller zull.
@@ -156,6 +161,7 @@ public class ContributorControllerImpl implements ContributorController {
           example = "0") @PathVariable("dataProviderId") Long dataProviderId,
       @ApiParam(type = "Object",
           value = "Contributors Properties") @RequestBody ContributorVO contributorVO) {
+    checkReporterManagement(dataflowId, dataProviderId);
     // we can only remove role of editor, reporter or reporter partition type
     try {
       if(contributorVO != null){
@@ -236,6 +242,7 @@ public class ContributorControllerImpl implements ContributorController {
           example = "0") @PathVariable("dataflowId") Long dataflowId,
       @ApiParam(type = "Long", value = "Dataprovider Id",
           example = "0") @PathVariable("dataproviderId") Long dataProviderId) {
+    checkReporterManagement(dataflowId, dataProviderId);
     // find reporters or reporter partition roles based on the dataflow state
     List<ContributorVO> tempReporterWrite = contributorService.findTempUserByRoleAndDataflow(
         SecurityRoleEnum.REPORTER_WRITE.toString(), dataflowId, dataProviderId);
@@ -345,6 +352,7 @@ public class ContributorControllerImpl implements ContributorController {
           example = "0") @PathVariable("dataProviderId") Long dataProviderId,
       @ApiParam(type = "Object",
           value = "Contributors Properties") @RequestBody ContributorVO contributorVO) {
+    checkReporterManagement(dataflowId, dataProviderId);
     // we can only update an editor, reporter or reporter partition role
     String message = "";
     HttpStatus status = HttpStatus.OK;
@@ -413,6 +421,7 @@ public class ContributorControllerImpl implements ContributorController {
           example = "1") @PathVariable("dataflowId") Long dataflowId,
       @ApiParam(value = "Data Provider ID the reporter is assigned to", required = true,
           example = "1") @PathVariable("dataProviderId") Long dataProviderId) {
+    checkReporterManagement(dataflowId, dataProviderId);
     String message = "";
     HttpStatus status = HttpStatus.OK;
     try {
@@ -506,4 +515,19 @@ public class ContributorControllerImpl implements ContributorController {
             || roleAdmin.equals(role.getAuthority()));
   }
 
+
+  /**
+   * Stops a lead reporter from managing the reporters of a data provider they do not represent.
+   * Stewards, custodians and admins are not affected.
+   *
+   * @param dataflowId the dataflow id
+   * @param dataProviderId the data provider id
+   */
+  private void checkReporterManagement(Long dataflowId, Long dataProviderId) {
+    if (!representativeService.authorizeReporterManagement(dataflowId, dataProviderId)) {
+      LOG.error("Reporter management not allowed: dataflowId={}, dataProviderId={}", dataflowId,
+          dataProviderId);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    }
+  }
 }

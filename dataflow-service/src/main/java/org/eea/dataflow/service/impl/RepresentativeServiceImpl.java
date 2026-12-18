@@ -297,6 +297,31 @@ public class RepresentativeServiceImpl implements RepresentativeService {
   }
 
   /**
+   * Update the receipt flags of an existing representative. Nothing else is changed.
+   *
+   * @param representativeVO the representative VO
+   * @return the representative id
+   * @throws EEAException if the representative does not exist
+   */
+  @Override
+  @Transactional
+  public Long updateRepresentativeReceipt(RepresentativeVO representativeVO)
+      throws EEAException {
+    Representative representative = null == representativeVO.getId() ? null
+        : representativeRepository.findById(representativeVO.getId()).orElse(null);
+    if (null == representative) {
+      throw new EEAException(EEAErrorMessage.REPRESENTATIVE_NOT_FOUND);
+    }
+    if (representativeVO.getReceiptDownloaded() != null) {
+      representative.setReceiptDownloaded(representativeVO.getReceiptDownloaded());
+    }
+    if (representativeVO.getReceiptOutdated() != null) {
+      representative.setReceiptOutdated(representativeVO.getReceiptOutdated());
+    }
+    return representativeRepository.save(representative).getId();
+  }
+
+  /**
    * Gets the all data provider types.
    *
    * @param providerType the provider type
@@ -1021,6 +1046,57 @@ public class RepresentativeServiceImpl implements RepresentativeService {
     }
 
     return isAuthorized;
+  }
+
+  /**
+   * Authorize by lead reporter id.
+   *
+   * @param leadReporterId the lead reporter id
+   * @return true, if successful
+   */
+  @Override
+  public boolean authorizeByLeadReporterId(Long leadReporterId) {
+    if (null == leadReporterId) {
+      return false;
+    }
+    LeadReporter leadReporter = leadReporterRepository.findById(leadReporterId).orElse(null);
+    if (null == leadReporter || null == leadReporter.getRepresentative()) {
+      return false;
+    }
+    return authorizeByRepresentativeId(leadReporter.getRepresentative().getId());
+  }
+
+  /**
+   * Authorize reporter management.
+   *
+   * @param dataflowId the dataflow id
+   * @param dataProviderId the data provider id
+   * @return true, if successful
+   */
+  @Override
+  public boolean authorizeReporterManagement(Long dataflowId, Long dataProviderId) {
+    if (null == dataflowId || null == dataProviderId) {
+      return false;
+    }
+    EeaSecurityExpressionRoot eeaSecurityExpressionRoot =
+        new EeaSecurityExpressionRoot(SecurityContextHolder.getContext().getAuthentication(),
+            userManagementControllerZull, entityAccessService);
+    if (eeaSecurityExpressionRoot.secondLevelAuthorize(dataflowId,
+        ObjectAccessRoleEnum.DATAFLOW_STEWARD, ObjectAccessRoleEnum.DATAFLOW_CUSTODIAN)
+        || eeaSecurityExpressionRoot.hasRole("ADMIN")) {
+      return true;
+    }
+    // a lead reporter can only manage the reporters of the data provider they represent
+    UserRepresentationVO user = userManagementControllerZull.getUserByUserId();
+    if (null == user || null == user.getEmail()) {
+      return false;
+    }
+    String email = user.getEmail();
+    return representativeRepository.findByDataProviderIdAndDataflowId(dataProviderId, dataflowId)
+        .orElse(java.util.Collections.emptyList()).stream()
+        .filter(representative -> null != representative.getLeadReporters())
+        .flatMap(representative -> representative.getLeadReporters().stream())
+        .anyMatch(leadReporter -> email.equalsIgnoreCase(leadReporter.getEmail()));
   }
 
 

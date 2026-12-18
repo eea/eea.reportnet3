@@ -109,7 +109,11 @@ export const QuestionAnswerWebformTable = ({
 
   const renderMissingTables = tableName => (
     <h4
-      dangerouslySetInnerHTML={{ __html: parseText(resourcesContext.messages['tableIsNotCreated'], { tableName }) }}
+      dangerouslySetInnerHTML={{
+        __html: parseText(resourcesContext.messages['tableIsNotCreated'], {
+          tableName: TextUtils.escapeHtml(tableName)
+        })
+      }}
     />
   );
 

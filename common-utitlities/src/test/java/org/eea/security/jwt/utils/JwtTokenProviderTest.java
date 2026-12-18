@@ -11,7 +11,10 @@ import io.jsonwebtoken.impl.TextCodec;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.lang.reflect.UndeclaredThrowableException;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.security.cert.CertificateException;
@@ -20,8 +23,10 @@ import java.security.cert.X509Certificate;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -130,6 +135,176 @@ public class JwtTokenProviderTest {
 
     Assert.assertNotNull(this.jwtTokenProvider
         .retrieveToken("auxUUID"));
+  }
+
+  private static final String ISSUER = "SEP";
+  private static final String EMAIL = "user1@reportnet.net";
+
+  /** Configures the external issuer SEP with a fresh RSA key pair and returns it. */
+  private KeyPair configureExternalIssuer(Map<String, String> audiences) throws Exception {
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+    generator.initialize(2048);
+    KeyPair keyPair = generator.generateKeyPair();
+    Map<String, PublicKey> externalKeys = new HashMap<>();
+    externalKeys.put(ISSUER, keyPair.getPublic());
+    ReflectionTestUtils.setField(jwtTokenProvider, "externalPublicKeys", externalKeys);
+    ReflectionTestUtils.setField(jwtTokenProvider, "externalAudiences", audiences);
+    return keyPair;
+  }
+
+  private static Date inOneHour() {
+    return new Date(System.currentTimeMillis() + 3600000L);
+  }
+
+  private static String unsignedToken(String payloadJson) {
+    Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+    return encoder.encodeToString("{\"alg\":\"none\"}".getBytes(StandardCharsets.UTF_8)) + "."
+        + encoder.encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8)) + ".";
+  }
+
+  @Test
+  public void retrieveUserEmailAcceptsTokenSignedByTheIssuer() throws Exception {
+    KeyPair keys = configureExternalIssuer(new HashMap<>());
+    String jwt = Jwts.builder().setIssuer(ISSUER).claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.RS256, keys.getPrivate()).compact();
+
+    Assert.assertEquals(EMAIL, jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailAcceptsEcTokenSignedByTheIssuer() throws Exception {
+    // An issuer configured with a certificate holding an EC key
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+    generator.initialize(256);
+    KeyPair keys = generator.generateKeyPair();
+    Map<String, PublicKey> externalKeys = new HashMap<>();
+    externalKeys.put(ISSUER, keys.getPublic());
+    ReflectionTestUtils.setField(jwtTokenProvider, "externalPublicKeys", externalKeys);
+    String jwt = Jwts.builder().setIssuer(ISSUER).claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.ES256, keys.getPrivate()).compact();
+
+    Assert.assertEquals(EMAIL, jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsRsaTokenForAnEcIssuer() throws Exception {
+    KeyPairGenerator ecGenerator = KeyPairGenerator.getInstance("EC");
+    ecGenerator.initialize(256);
+    Map<String, PublicKey> externalKeys = new HashMap<>();
+    externalKeys.put(ISSUER, ecGenerator.generateKeyPair().getPublic());
+    ReflectionTestUtils.setField(jwtTokenProvider, "externalPublicKeys", externalKeys);
+    KeyPairGenerator rsaGenerator = KeyPairGenerator.getInstance("RSA");
+    rsaGenerator.initialize(2048);
+    String jwt = Jwts.builder().setIssuer(ISSUER).claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.RS256, rsaGenerator.generateKeyPair().getPrivate()).compact();
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsUnsignedToken() throws Exception {
+    configureExternalIssuer(new HashMap<>());
+    String jwt = unsignedToken("{\"iss\":\"" + ISSUER + "\",\"email\":\"" + EMAIL + "\",\"exp\":"
+        + (inOneHour().getTime() / 1000) + "}");
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsTokenSignedWithAnotherKey() throws Exception {
+    configureExternalIssuer(new HashMap<>());
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+    generator.initialize(2048);
+    String jwt = Jwts.builder().setIssuer(ISSUER).claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.RS256, generator.generateKeyPair().getPrivate()).compact();
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsHmacToken() throws Exception {
+    // Algorithm confusion: an HMAC token whose secret is the issuer's public key, known to anyone
+    KeyPair keys = configureExternalIssuer(new HashMap<>());
+    String jwt = Jwts.builder().setIssuer(ISSUER).claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.HS256, keys.getPublic().getEncoded()).compact();
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsTokenWithoutExpiration() throws Exception {
+    KeyPair keys = configureExternalIssuer(new HashMap<>());
+    String jwt = Jwts.builder().setIssuer(ISSUER).claim("email", EMAIL)
+        .signWith(SignatureAlgorithm.RS256, keys.getPrivate()).compact();
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsExpiredToken() throws Exception {
+    KeyPair keys = configureExternalIssuer(new HashMap<>());
+    String jwt = Jwts.builder().setIssuer(ISSUER).claim("email", EMAIL)
+        .setExpiration(new Date(System.currentTimeMillis() - 60000L))
+        .signWith(SignatureAlgorithm.RS256, keys.getPrivate()).compact();
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsTokenWithoutEmail() throws Exception {
+    KeyPair keys = configureExternalIssuer(new HashMap<>());
+    String jwt = Jwts.builder().setIssuer(ISSUER).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.RS256, keys.getPrivate()).compact();
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsUnknownIssuer() throws Exception {
+    KeyPair keys = configureExternalIssuer(new HashMap<>());
+    String jwt = Jwts.builder().setIssuer("OTHER").claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.RS256, keys.getPrivate()).compact();
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(jwt));
+  }
+
+  @Test
+  public void retrieveUserEmailRejectsMalformedToken() throws Exception {
+    configureExternalIssuer(new HashMap<>());
+
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail("not-a-token"));
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail("a.b.c"));
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(""));
+  }
+
+  @Test
+  public void retrieveUserEmailChecksAudienceWhenConfigured() throws Exception {
+    Map<String, String> audiences = new HashMap<>();
+    audiences.put(ISSUER, "reportnet");
+    KeyPair keys = configureExternalIssuer(audiences);
+    String forReportnet = Jwts.builder().setIssuer(ISSUER).setAudience("reportnet")
+        .claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.RS256, keys.getPrivate()).compact();
+    String forAnotherApplication = Jwts.builder().setIssuer(ISSUER).setAudience("other-app")
+        .claim("email", EMAIL).setExpiration(inOneHour())
+        .signWith(SignatureAlgorithm.RS256, keys.getPrivate()).compact();
+
+    Assert.assertEquals(EMAIL, jwtTokenProvider.retrieveUserEmail(forReportnet));
+    Assert.assertNull(jwtTokenProvider.retrieveUserEmail(forAnotherApplication));
+  }
+
+  @Test
+  public void createPublicKeyLoadsExternalAudiences() throws Exception {
+    Map<String, Object> keys = TestUtils.getRSAKeys();
+    String publicKey = Base64.getEncoder().encodeToString(((PublicKey) keys.get("public")).getEncoded());
+    ReflectionTestUtils.setField(jwtTokenProvider, "publicKeyValue", publicKey);
+    ReflectionTestUtils.setField(jwtTokenProvider, "externalAudienceValues",
+        Arrays.asList("SEP:https://reportnet.europa.eu"));
+    ReflectionTestUtils.invokeMethod(jwtTokenProvider, "createPublicKey");
+
+    Map<String, String> audiences =
+        (Map<String, String>) ReflectionTestUtils.getField(jwtTokenProvider, "externalAudiences");
+    Assert.assertEquals("https://reportnet.europa.eu", audiences.get("SEP"));
   }
 
   private final String SECRET = "mySecretKey";

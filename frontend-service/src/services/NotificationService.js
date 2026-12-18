@@ -87,7 +87,7 @@ export const NotificationService = {
           }
 
           notificationDTO.message = TextUtils.parseText(notificationDTO.message, {
-            navigateTo: notificationDTO.redirectionUrl
+            navigateTo: TextUtils.escapeHtml(notificationDTO.redirectionUrl)
           });
         }
 
@@ -98,7 +98,12 @@ export const NotificationService = {
           }
         });
 
-        notificationDTO.message = TextUtils.parseText(notificationDTO.message, content, true);
+        // Content values are data, not markup: escape them before inserting into the HTML message template
+        const escapedContent = Object.fromEntries(
+          Object.entries(content).map(([key, value]) => [key, TextUtils.escapeHtml(value)])
+        );
+
+        notificationDTO.message = TextUtils.parseText(notificationDTO.message, escapedContent, true);
         notificationDTO.date = new Date(date);
       }
     });

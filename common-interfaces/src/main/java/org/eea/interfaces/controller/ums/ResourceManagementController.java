@@ -31,7 +31,7 @@ public interface ResourceManagementController {
    *
    * @param resourceInfoVO the resource info vo
    */
-  @PostMapping(value = "/create")
+  @PostMapping(value = "/private/create")
   void createResource(@RequestBody ResourceInfoVO resourceInfoVO);
 
   /**
@@ -39,7 +39,7 @@ public interface ResourceManagementController {
    *
    * @param resourceInfoVO the resource info vo
    */
-  @DeleteMapping(value = "/delete")
+  @DeleteMapping(value = "/private/delete_list")
   @ResponseStatus(HttpStatus.OK)
   void deleteResource(@RequestBody List<ResourceInfoVO> resourceInfoVO);
 
@@ -54,7 +54,7 @@ public interface ResourceManagementController {
    *
    * @param resourceNames the resource names
    */
-  @DeleteMapping(value = "/delete_by_name")
+  @DeleteMapping(value = "/private/delete_by_name")
   @ResponseStatus(HttpStatus.OK)
   void deleteResourceByName(@RequestParam("resourceNames") List<String> resourceNames);
 
@@ -90,7 +90,7 @@ public interface ResourceManagementController {
    *
    * @param resourceInfoVOs the resource info V os
    */
-  @PostMapping(value = "/createList")
+  @PostMapping(value = "/private/createList")
   void createResources(@RequestBody List<ResourceInfoVO> resourceInfoVOs);
 
   /**
@@ -98,7 +98,7 @@ public interface ResourceManagementController {
    *
    * @param datasetIds the dataset ids
    */
-  @DeleteMapping("/delete_by_dataset_id")
+  @DeleteMapping("/private/delete_by_dataset_ids")
   void deleteResourceByDatasetId(@RequestParam("datasetIds") List<Long> datasetIds);
 
   @DeleteMapping("/private/delete_by_dataset_id")

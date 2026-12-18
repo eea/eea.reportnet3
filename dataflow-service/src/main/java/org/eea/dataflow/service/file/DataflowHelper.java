@@ -117,7 +117,7 @@ public class DataflowHelper {
         fileNameWithExtension);
     OutputStream out = new FileOutputStream(fileWrite.toString());
     try {
-      byte[] dataFile = writeFile(dataflowId);
+      byte[] dataFile = writeFile(dataflowId, false);
 
       out.write(dataFile);
 
@@ -171,17 +171,18 @@ public class DataflowHelper {
    */
   public byte[] downloadPublicSchemaInformation(Long dataflowId)
       throws IOException, ResponseStatusException {
-    return writeFile(dataflowId);
+    return writeFile(dataflowId, true);
   }
 
   /**
    * Write file.
    *
    * @param dataflowId the dataflow id
+   * @param onlyPublic only include the schemas available in public
    * @return the byte[]
    * @throws IOException Signals that an I/O exception has occurred.
    */
-  private byte[] writeFile(Long dataflowId) throws IOException {
+  private byte[] writeFile(Long dataflowId, boolean onlyPublic) throws IOException {
 
     Map<DataType, String> fieldFormat = new HashMap<>();
     fieldFormat.put(DataType.DATE, "YYYY-MM-DD");
@@ -204,6 +205,14 @@ public class DataflowHelper {
     List<DesignDatasetVO> listDesignDatasetVO =
         datasetMetabaseControllerZuul.findDesignDataSetIdByDataflowId(dataflowId);
     Collections.sort(listDesignDatasetVO, Comparator.comparing(DesignDatasetVO::getDataSetName));
+    if (onlyPublic) {
+      listDesignDatasetVO.removeIf(designDatasetVO -> {
+        DataSetSchemaVO datasetSchemaVO =
+            datasetSchemaControllerZuul.findDataSchemaByDatasetIdPrivate(designDatasetVO.getId());
+        return datasetSchemaVO == null
+            || !Boolean.TRUE.equals(datasetSchemaVO.getAvailableInPublic());
+      });
+    }
 
     Map<String, String> tableNames = new HashMap<>();
     Map<String, String> fieldNames = new HashMap<>();

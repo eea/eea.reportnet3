@@ -457,7 +457,7 @@ export const PaMsWebformTable = ({
               className={styles.nonExistTable}
               dangerouslySetInnerHTML={{
                 __html: TextUtils.parseText(resourcesContext.messages['tableIsNotCreated'], {
-                  tableName: webformData.name
+                  tableName: TextUtils.escapeHtml(webformData.name)
                 })
               }}
             />

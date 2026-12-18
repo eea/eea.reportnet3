@@ -1057,6 +1057,24 @@ public class RecordRepositoryImpl implements RecordExtendedQueriesRepository {
   }
 
   /**
+   * Helper method for resolving columnName
+   * @param tableSchema the schema of the table
+   * @param columnName the column name
+   * @return the resolved column name
+   */
+  private static Optional<String> resolveColumnName(TableSchema tableSchema, String columnName) {
+    if (StringUtils.isBlank(columnName) || tableSchema == null
+            || tableSchema.getRecordSchema() == null
+            || tableSchema.getRecordSchema().getFieldSchema() == null) {
+      return Optional.empty();
+    }
+    String requested = columnName.trim();
+    return tableSchema.getRecordSchema().getFieldSchema().stream()
+            .map(FieldSchema::getHeaderName).filter(Objects::nonNull)
+            .filter(header -> header.trim().equalsIgnoreCase(requested)).findFirst();
+  }
+
+  /**
    * Compose filter by error.
    *
    * @param levelErrorList the level error list
@@ -1694,8 +1712,9 @@ public class RecordRepositoryImpl implements RecordExtendedQueriesRepository {
     String fieldSchemaQueryPart = " when fv.id_field_schema = '%s' then '%s' ";
     for (TableSchema table : tableSchemaList) {
       for (FieldSchema field : table.getRecordSchema().getFieldSchema()) {
-        stringQuery.append(
-            String.format(fieldSchemaQueryPart, field.getIdFieldSchema(), field.getHeaderName()));
+        // Escape the field name for use inside single quotes - manual escape.
+        stringQuery.append(String.format(fieldSchemaQueryPart, field.getIdFieldSchema(),
+            String.valueOf(field.getHeaderName()).replace("'", "''")));
       }
     }
     stringQuery.append(String.format(
@@ -1802,7 +1821,9 @@ public class RecordRepositoryImpl implements RecordExtendedQueriesRepository {
       List<String> countryCodesList = new ArrayList<>(Arrays.asList(dataProviderCodes.split(",")));
       StringBuilder countries = new StringBuilder();
       for (int i = 0; i < countryCodesList.size(); i++) {
-        countries.append("'" + countryCodesList.get(i) + "'");
+        // Escape countryCode for use inside single quotes - manual escape.
+        String escapedCountryCode = countryCodesList.get(i).replace("'", "''").trim();
+        countries.append("'" + escapedCountryCode + "'");
         if (i + 1 != countryCodesList.size()) {
           countries.append(",");
         }
@@ -1853,7 +1874,14 @@ public class RecordRepositoryImpl implements RecordExtendedQueriesRepository {
       // Safe only when standard_conforming_strings = on (the default since PostgreSQL 9.1)
       if (StringUtils.isNotEmpty(filterValue) && StringUtils.isNotEmpty(columnName)) {
         String escapedFilterValue = filterValue.replace("'", "''");
-        stringQuery.append(columnName).append(" = '").append(escapedFilterValue).append("' and ");
+        // Only a real field of the table is used as column, double-quoted; otherwise no record matches
+        Optional<String> resolvedColumn = resolveColumnName(tableSchema, columnName);
+        if (resolvedColumn.isPresent()) {
+          stringQuery.append("\"").append(resolvedColumn.get().replace("\"", "\"\"")).append("\"");
+        } else {
+          stringQuery.append("1 = 0 and ''");
+        }
+        stringQuery.append(" = '").append(escapedFilterValue).append("' and ");
       }
       if (StringUtils.isNotEmpty(dataProviderCodes)) {
         List<String> countryCodesList = new ArrayList<>(Arrays.asList(dataProviderCodes.split(",")));
@@ -1945,12 +1973,12 @@ public class RecordRepositoryImpl implements RecordExtendedQueriesRepository {
         LOG.info("Delete from table temp_etlexport 100.000 records for datasetId {} loop No.: {}", datasetId, i);
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
         StringBuilder deleteSql = new StringBuilder("WITH rows AS (SELECT id FROM ");
-        deleteSql.append(datasetName).append(".temp_etlexport where filter_value = '").append(filterValue).append("' LIMIT 100000) ");
+        deleteSql.append(datasetName).append(".temp_etlexport where filter_value = ? LIMIT 100000) ");
         deleteSql.append("DELETE FROM ");
         deleteSql.append(datasetName).append(".temp_etlexport tmp ");
         deleteSql.append("USING rows WHERE tmp.id = rows.id;");
 
-        jdbcTemplate.update(deleteSql.toString());
+        jdbcTemplate.update(deleteSql.toString(), filterValue);
         LOG.info("Deleted from table temp_etlexport 100.000 records for datasetId {}", datasetId);
       }
       LOG.info("Delete operation of table temp_etlexport for datasetId {} has finished", datasetId);
@@ -2158,8 +2186,9 @@ public class RecordRepositoryImpl implements RecordExtendedQueriesRepository {
             .append(" select case ");
     String fieldSchemaQueryPart = " when fv.id_field_schema = '%s' then '%s' ";
     for (FieldSchema field : tableSchema.getRecordSchema().getFieldSchema()) {
-      stringQuery.append(
-              String.format(fieldSchemaQueryPart, field.getIdFieldSchema(), field.getHeaderName()));
+      // Escape the field name for use inside single quotes - manual escape.
+      stringQuery.append(String.format(fieldSchemaQueryPart, field.getIdFieldSchema(),
+              String.valueOf(field.getHeaderName()).replace("'", "''")));
     }
     stringQuery.append(String.format(
             " end as \"fieldName\", fv.value as \"value\", case when fv.\"type\" = 'ATTACHMENT' then fv.id else null end as \"field_value_id\", tv.id_table_schema, rv.id as id_record , rv.data_provider_code, rv.data_position as rdata_position from dataset_%s.field_value fv inner join dataset_%s.record_value rv on fv.id_record = rv.id inner join dataset_%s.table_value tv on tv.id = rv.id_table order by fv.data_position ) fieldsAux",
@@ -2198,8 +2227,10 @@ public class RecordRepositoryImpl implements RecordExtendedQueriesRepository {
     if (null != filterValue || null != columnName) {
       stringQuery.append(
                       ") as tableAux where exists (select * from jsonb_array_elements(cast(records as jsonb) -> 'fields') as x(o) where ")
-              .append(null != columnName ? " x.o ->> 'fieldName' = '" + columnName + "' and " : "")
-              .append(null != filterValue ? " x.o ->> 'value' = '" + filterValue + "' and " : "");
+              // Escape columnName and filterValue for use inside single quotes - manual escape.
+              // Safe only when standard_conforming_strings = on (the default since PostgreSQL 9.1)
+              .append(null != columnName ? " x.o ->> 'fieldName' = '" + columnName.replace("'", "''") + "' and " : "")
+              .append(null != filterValue ? " x.o ->> 'value' = '" + filterValue.replace("'", "''") + "' and " : "");
       stringQuery.delete(stringQuery.lastIndexOf("and "), stringQuery.length() - 1);
       stringQuery.append(" ) ");
     } else {

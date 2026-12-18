@@ -369,6 +369,29 @@ public class CollaborationServiceImpl implements CollaborationService {
     return messageRepository.findById(messageId).orElseThrow(EEAException::new);
   }
 
+  /**
+   * Gets a message only if it belongs to the given dataflow and the current user may see its
+   * provider's feedback.
+   *
+   * @param dataflowId the dataflow id from the request
+   * @param messageId the message id
+   * @return the message
+   * @throws EEAException if the message does not exist, belongs to another dataflow or the user
+   *         may not see its provider
+   */
+  @Override
+  public Message getAuthorizedMessage(Long dataflowId, Long messageId) throws EEAException {
+    Message message = messageRepository.findById(messageId)
+        .orElseThrow(() -> new EEAException(EEAErrorMessage.MESSAGE_INCORRECT_ID));
+    if (dataflowId == null || !dataflowId.equals(message.getDataflowId())) {
+      LOG.warn("Message {} of dataflowId {} requested through dataflowId {}. Access denied.",
+          messageId, message.getDataflowId(), dataflowId);
+      throw new EEAException(EEAErrorMessage.MESSAGE_INCORRECT_ID);
+    }
+    authorizeAndGetDirection(message.getDataflowId(), message.getProviderId());
+    return message;
+  }
+
 
   /**
    * Gets the message attachment.

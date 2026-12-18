@@ -69,6 +69,7 @@ import org.eea.kafka.utils.KafkaSenderUtils;
 import org.eea.lock.service.LockService;
 import org.eea.multitenancy.TenantResolver;
 import org.eea.utils.LiteralConstants;
+import org.eea.utils.UtilityClass;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -3138,10 +3139,7 @@ public class DataschemaServiceImpl implements DatasetSchemaService {
         } else {
           columns.add(null);
         }
-        columns.add(
-                fieldSchema.getDescription() != null && fieldSchema.getDescription().startsWith("=")
-                        ? " " + fieldSchema.getDescription()
-                        : fieldSchema.getDescription());
+        columns.add(UtilityClass.neutraliseCsvFormula(fieldSchema.getDescription()));
         columns.add(fieldSchema.getType().toString());
         if (fieldSchema.getCodelistItems() != null && fieldSchema.getCodelistItems().length > 0) {
           String codelists = "";
@@ -3153,7 +3151,7 @@ public class DataschemaServiceImpl implements DatasetSchemaService {
               codelists = codelists.concat(";");
             }
           }
-          columns.add(codelists);
+          columns.add(UtilityClass.neutraliseCsvFormula(codelists));
           lastPart = true;
         }
 

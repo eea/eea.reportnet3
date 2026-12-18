@@ -24,7 +24,6 @@ import org.eea.validation.persistence.schemas.TableSchema;
 import org.eea.validation.persistence.schemas.rule.Rule;
 import org.eea.validation.persistence.schemas.rule.RulesSchema;
 import org.eea.validation.service.RuleExpressionService;
-import org.eea.validation.util.drools.compose.ConditionsDrools;
 import org.eea.validation.util.drools.compose.SchemasDrools;
 import org.eea.validation.util.drools.compose.TypeValidation;
 import org.kie.api.KieBase;
@@ -146,11 +145,16 @@ public class KieBaseManager {
             default:
               break;
           }
-          ruleAttributes.add(passDataToMap(rule.getReferenceId().toString(),
-              rule.getRuleId().toString(), typeValidation, schemasDrools,
-              "RuleOperators.setEntity(this) && " + rule.getWhenCondition(),
-              rule.getThenCondition().get(0), rule.getThenCondition().get(1), tableName,
-              rule.getShortCode(), fieldName));
+          try {
+            ruleAttributes.add(DroolsRuleTemplateUtils.buildRuleAttributes(ruleExpressionService,
+                rule.getReferenceId().toString(), rule.getRuleId().toString(), typeValidation,
+                schemasDrools, rule.getWhenCondition(), true, rule.getThenCondition().get(0),
+                rule.getThenCondition().get(1), tableName, rule.getShortCode(), fieldName));
+          } catch (IllegalArgumentException e) {
+            // a rejected rule stops the validation, as a rule that does not compile always did
+            throw new IllegalArgumentException("Rule " + rule.getRuleId() + " of dataset schema "
+                + datasetSchemaId + " rejected: " + e.getMessage(), e);
+          }
         });
       }
 
@@ -286,18 +290,21 @@ public class KieBaseManager {
       KieServices kieServices = KieServices.Factory.get();
       ObjectDataCompiler compiler = new ObjectDataCompiler();
       List<Map<String, String>> ruleAttribute = new ArrayList<>();
+      boolean accepted = true;
 
-      ruleAttribute.add(passDataToMap(rule.getReferenceId().toString(), rule.getRuleId().toString(),
-          TypeValidation.TABLE, SchemasDrools.ID_TABLE_SCHEMA.getValue(), rule.getWhenCondition(),
-          rule.getThenCondition().get(0), rule.getThenCondition().get(1), "tableName", "shortcode",
-          "fieldName"));
-      // We create the same text like in kiebase and with that part we check if the rule is correct
-      KieHelper kieHelperTest = kiebaseAssemble(compiler, kieServices, ruleAttribute);
+      try {
+        ruleAttribute.add(DroolsRuleTemplateUtils.buildRuleAttributes(ruleExpressionService,
+            rule.getReferenceId().toString(), rule.getRuleId().toString(), TypeValidation.TABLE,
+            SchemasDrools.ID_TABLE_SCHEMA.getValue(), rule.getWhenCondition(), false,
+            rule.getThenCondition().get(0), rule.getThenCondition().get(1), "tableName",
+            "shortcode", "fieldName"));
+      } catch (IllegalArgumentException e) {
+        // the condition is not an accepted expression: it is never compiled
+        accepted = false;
+        LOG.error("Rule {} rejected: {}", rule.getRuleId(), e.getMessage());
+      }
 
-      // Check rule integrity
-      Results results = kieHelperTest.verify();
-
-      if (results.hasMessages(Message.Level.ERROR)) {
+      if (!accepted || hasCompilationErrors(compiler, kieServices, ruleAttribute)) {
         notificationEventType = EventType.INVALIDATED_QC_RULE_EVENT;
         rule.setVerified(false);
         rule.setEnabled(false);
@@ -313,6 +320,22 @@ public class KieBaseManager {
     } else {
       LOG.info("Not a validable rule: {}", rule);
     }
+  }
+
+  /**
+   * Compiles the rules to check them, without firing them.
+   *
+   * @param compiler the compiler
+   * @param kieServices the kie services
+   * @param ruleAttribute the rule attributes
+   * @return true, if the generated DRL does not compile
+   */
+  private boolean hasCompilationErrors(ObjectDataCompiler compiler, KieServices kieServices,
+      List<Map<String, String>> ruleAttribute) {
+    // We create the same text like in kiebase and with that part we check if the rule is correct
+    KieHelper kieHelperTest = kiebaseAssemble(compiler, kieServices, ruleAttribute);
+    Results results = kieHelperTest.verify();
+    return results.hasMessages(Message.Level.ERROR);
   }
 
   /**
@@ -336,48 +359,6 @@ public class KieBaseManager {
     return kieHelperTest;
   }
 
-
-  /**
-   * Pass data to map.
-   *
-   * @param idSchema the id schema
-   * @param idRule the id rule
-   * @param typeValidation the type validation
-   * @param schemaName the schema name
-   * @param whenCondition the when condition
-   * @param message the message
-   * @param error the error
-   * @param tableSchemaName the table schema name
-   * @param shortCode the short code
-   * @param fieldName the field name
-   * @return the map
-   */
-  private Map<String, String> passDataToMap(String idSchema, String idRule,
-      TypeValidation typeValidation, String schemaName, String whenCondition, String message,
-      String error, String tableSchemaName, String shortCode, String fieldName) {
-    Map<String, String> ruleAdd = new HashMap<>();
-    message = message.replaceAll("\"", "'");
-    shortCode = shortCode.replaceAll("\"", "'");
-    ruleAdd.put(ConditionsDrools.DATASCHEMA_ID.getValue(), idSchema);
-    ruleAdd.put(ConditionsDrools.RULE_ID.getValue(), idRule);
-    ruleAdd.put(ConditionsDrools.SCHEMA_NAME.getValue(), schemaName);
-    ruleAdd.put(ConditionsDrools.RULE_ID.getValue(), idRule);
-    ruleAdd.put(ConditionsDrools.TYPE_VALIDATION.getValue(), typeValidation.getValue());
-    ruleAdd.put(ConditionsDrools.WHEN_CONDITION.getValue(), whenCondition);
-    ruleAdd.put(ConditionsDrools.MESSAGE_FAIL_VALIDATION.getValue(), message);
-    ruleAdd.put(ConditionsDrools.TYPE_FAIL_VALIDATION.getValue(), error);
-    // the fieldname and table_name should have any value to put in the map because without it
-    // drools doesnt
-    // work
-    ruleAdd.put(ConditionsDrools.TABLE_NAME.getValue(),
-        null != tableSchemaName && !tableSchemaName.isEmpty() ? tableSchemaName
-            : "Dataset Table Name");
-    ruleAdd.put(ConditionsDrools.FIELD_NAME.getValue(),
-        null != tableSchemaName && !fieldName.isEmpty() ? fieldName : "None Field Name");
-    ruleAdd.put(ConditionsDrools.SHORT_CODE.getValue(), shortCode);
-
-    return ruleAdd;
-  }
 
   /**
    * Release notification.

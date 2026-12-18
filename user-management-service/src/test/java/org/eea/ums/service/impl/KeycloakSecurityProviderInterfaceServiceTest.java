@@ -9,6 +9,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.eea.exception.EEAErrorMessage;
 import org.eea.exception.EEAException;
 import org.eea.interfaces.vo.ums.ResourceAccessVO;
@@ -32,13 +34,20 @@ import org.junit.Test;
 import org.keycloak.common.VerificationException;
 import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.HttpClientErrorException;
 
 /**
  * The Class KeycloakSecurityProviderInterfaceServiceTest.
@@ -74,6 +83,24 @@ public class KeycloakSecurityProviderInterfaceServiceTest {
    */
   @Mock
   private RedisTemplate<String, CacheTokenVO> securityRedisTemplate;
+
+  /**
+   * The string redis template, holding the logout index (refresh token hash to session key).
+   */
+  @Mock
+  private StringRedisTemplate stringRedisTemplate;
+
+  /**
+   * The cache manager.
+   */
+  @Mock
+  private CacheManager cacheManager;
+
+  /**
+   * The api_key cache.
+   */
+  @Mock
+  private Cache apiKeyCache;
 
   /**
    * Sets the up.
@@ -302,8 +329,157 @@ public class KeycloakSecurityProviderInterfaceServiceTest {
    */
   @Test
   public void doLogout() {
+    ValueOperations<String, String> stringOperations = Mockito.mock(ValueOperations.class);
+    when(stringRedisTemplate.opsForValue()).thenReturn(stringOperations);
     keycloakSecurityProviderInterfaceService.doLogout("authToken");
     Mockito.verify(keycloakConnectorService, Mockito.times(1)).logout("authToken");
+  }
+
+  /**
+   * Login with a refresh token stores the logout index: hash of the refresh token to the session
+   * key, with the same lifetime as the session.
+   *
+   * @throws VerificationException the verification exception
+   */
+  @Test
+  public void doLoginStoresLogoutIndex() throws VerificationException {
+    TokenInfo tokenInfo = new TokenInfo();
+    tokenInfo.setAccessToken("token");
+    tokenInfo.setRefreshToken("refresh-1");
+    tokenInfo.setRefreshExpiresIn(1800L);
+    when(jwtTokenProvider.parseToken("token")).thenReturn(new TokenDataVO());
+    when(keycloakConnectorService.generateToken(Mockito.anyString())).thenReturn(tokenInfo);
+    ValueOperations<String, CacheTokenVO> operations = Mockito.mock(ValueOperations.class);
+    when(securityRedisTemplate.opsForValue()).thenReturn(operations);
+    ValueOperations<String, String> stringOperations = Mockito.mock(ValueOperations.class);
+    when(stringRedisTemplate.opsForValue()).thenReturn(stringOperations);
+
+    TokenVO token = keycloakSecurityProviderInterfaceService.doLogin("code");
+
+    Mockito.verify(operations).set(Mockito.eq(token.getAccessToken()),
+        Mockito.any(CacheTokenVO.class), Mockito.eq(1800L), Mockito.eq(TimeUnit.SECONDS));
+    Mockito.verify(stringOperations).set(logoutIndexKey("refresh-1"), token.getAccessToken(),
+        1800L, TimeUnit.SECONDS);
+  }
+
+  /**
+   * Refresh stores the logout index for the new session key.
+   *
+   * @throws VerificationException the verification exception
+   */
+  @Test
+  public void refreshTokenStoresLogoutIndex() throws VerificationException {
+    TokenInfo tokenInfo = new TokenInfo();
+    tokenInfo.setAccessToken("token");
+    tokenInfo.setRefreshToken("refresh-2");
+    tokenInfo.setRefreshExpiresIn(1800L);
+    when(jwtTokenProvider.parseToken("token")).thenReturn(new TokenDataVO());
+    when(keycloakConnectorService.refreshToken("refresh-1")).thenReturn(tokenInfo);
+    ValueOperations<String, CacheTokenVO> operations = Mockito.mock(ValueOperations.class);
+    when(securityRedisTemplate.opsForValue()).thenReturn(operations);
+    ValueOperations<String, String> stringOperations = Mockito.mock(ValueOperations.class);
+    when(stringRedisTemplate.opsForValue()).thenReturn(stringOperations);
+
+    TokenVO token = keycloakSecurityProviderInterfaceService.refreshToken("refresh-1");
+
+    Mockito.verify(stringOperations).set(logoutIndexKey("refresh-2"), token.getAccessToken(),
+        1800L, TimeUnit.SECONDS);
+  }
+
+  /**
+   * Login without a refresh token stores no logout index.
+   *
+   * @throws VerificationException the verification exception
+   */
+  @Test
+  public void doLoginWithoutRefreshTokenStoresNoLogoutIndex() throws VerificationException {
+    TokenInfo tokenInfo = new TokenInfo();
+    tokenInfo.setAccessToken("token");
+    tokenInfo.setRefreshExpiresIn(1800L);
+    when(jwtTokenProvider.parseToken("token")).thenReturn(new TokenDataVO());
+    when(keycloakConnectorService.generateToken(Mockito.anyString())).thenReturn(tokenInfo);
+    ValueOperations<String, CacheTokenVO> operations = Mockito.mock(ValueOperations.class);
+    when(securityRedisTemplate.opsForValue()).thenReturn(operations);
+
+    keycloakSecurityProviderInterfaceService.doLogin("code");
+
+    Mockito.verifyNoInteractions(stringRedisTemplate);
+  }
+
+  /**
+   * Logout removes the session key and the logout index, so a copied session key stops working at
+   * once.
+   */
+  @Test
+  public void doLogoutRemovesSessionAndLogoutIndex() {
+    ValueOperations<String, String> stringOperations = Mockito.mock(ValueOperations.class);
+    when(stringRedisTemplate.opsForValue()).thenReturn(stringOperations);
+    when(stringOperations.get(logoutIndexKey("refresh-1"))).thenReturn("session-key");
+
+    keycloakSecurityProviderInterfaceService.doLogout("refresh-1");
+
+    Mockito.verify(keycloakConnectorService).logout("refresh-1");
+    Mockito.verify(securityRedisTemplate).delete("session-key");
+    Mockito.verify(stringRedisTemplate).delete(logoutIndexKey("refresh-1"));
+  }
+
+  /**
+   * Logout still removes the session when Keycloak fails, and the Keycloak error still reaches the
+   * caller.
+   */
+  @Test
+  public void doLogoutRemovesSessionWhenKeycloakFails() {
+    ValueOperations<String, String> stringOperations = Mockito.mock(ValueOperations.class);
+    when(stringRedisTemplate.opsForValue()).thenReturn(stringOperations);
+    when(stringOperations.get(logoutIndexKey("refresh-1"))).thenReturn("session-key");
+    Mockito.doThrow(new IllegalStateException("keycloak down")).when(keycloakConnectorService)
+        .logout("refresh-1");
+
+    try {
+      keycloakSecurityProviderInterfaceService.doLogout("refresh-1");
+      Assert.fail("The Keycloak error must reach the caller");
+    } catch (IllegalStateException e) {
+      assertEquals("keycloak down", e.getMessage());
+    }
+
+    Mockito.verify(securityRedisTemplate).delete("session-key");
+    Mockito.verify(stringRedisTemplate).delete(logoutIndexKey("refresh-1"));
+  }
+
+  /**
+   * Logout of a session created before the logout index existed only calls Keycloak, as before.
+   */
+  @Test
+  public void doLogoutWithoutLogoutIndexOnlyCallsKeycloak() {
+    ValueOperations<String, String> stringOperations = Mockito.mock(ValueOperations.class);
+    when(stringRedisTemplate.opsForValue()).thenReturn(stringOperations);
+
+    keycloakSecurityProviderInterfaceService.doLogout("refresh-1");
+
+    Mockito.verify(keycloakConnectorService).logout("refresh-1");
+    Mockito.verify(securityRedisTemplate, Mockito.never()).delete(Mockito.anyString());
+  }
+
+  /**
+   * Logout without a refresh token only calls Keycloak and doesn't touch the cache.
+   */
+  @Test
+  public void doLogoutWithoutRefreshTokenOnlyCallsKeycloak() {
+    keycloakSecurityProviderInterfaceService.doLogout("");
+
+    Mockito.verify(keycloakConnectorService).logout("");
+    Mockito.verifyNoInteractions(stringRedisTemplate);
+    Mockito.verify(securityRedisTemplate, Mockito.never()).delete(Mockito.anyString());
+  }
+
+  /**
+   * The expected logout index key, computed independently of the service (commons-codec).
+   *
+   * @param refreshToken the refresh token
+   * @return the logout index key
+   */
+  private static String logoutIndexKey(String refreshToken) {
+    return "ums:logout:" + DigestUtils.sha256Hex(refreshToken);
   }
 
   /**
@@ -485,6 +661,105 @@ public class KeycloakSecurityProviderInterfaceServiceTest {
   }
 
   /**
+   * Replacing an api key evicts the old key from the api_key cache, after Keycloak has been
+   * updated, and leaves the keys of other dataflows/providers in place (VG-039).
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void createApiKeyEvictsReplacedKeyAfterUpdate() throws EEAException {
+    UserRepresentation user = userWithApiKeys("oldKey,1,1", "otherKey,2,1");
+    when(keycloakConnectorService.getUser(Mockito.anyString())).thenReturn(user);
+    when(cacheManager.getCache("api_key")).thenReturn(apiKeyCache);
+
+    String key = keycloakSecurityProviderInterfaceService.createApiKey("userId", 1L, 1L);
+
+    InOrder inOrder = Mockito.inOrder(keycloakConnectorService, apiKeyCache);
+    inOrder.verify(keycloakConnectorService).updateUser(user);
+    inOrder.verify(apiKeyCache).evict("oldKey");
+    Mockito.verify(apiKeyCache, Mockito.never()).evict("otherKey");
+    Assert.assertEquals(Arrays.asList("otherKey,2,1", key + ",1,1"),
+        user.getAttributes().get("ApiKeys"));
+  }
+
+  /**
+   * The first api key of a dataflow/provider evicts nothing (VG-039).
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void createApiKeyFirstKeyEvictsNothing() throws EEAException {
+    UserRepresentation user = userWithApiKeys("otherKey,2,1");
+    when(keycloakConnectorService.getUser(Mockito.anyString())).thenReturn(user);
+    when(cacheManager.getCache("api_key")).thenReturn(apiKeyCache);
+
+    keycloakSecurityProviderInterfaceService.createApiKey("userId", 1L, 1L);
+
+    Mockito.verify(keycloakConnectorService).updateUser(user);
+    Mockito.verifyNoInteractions(apiKeyCache);
+  }
+
+  /**
+   * A missing api_key cache, or a failing eviction, does not fail the key creation (VG-039).
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void createApiKeyCacheProblemsDoNotFail() throws EEAException {
+    when(keycloakConnectorService.getUser(Mockito.anyString()))
+        .thenReturn(userWithApiKeys("oldKey,1,1"));
+    when(cacheManager.getCache("api_key")).thenReturn(null);
+    assertNotNull(keycloakSecurityProviderInterfaceService.createApiKey("userId", 1L, 1L));
+
+    when(keycloakConnectorService.getUser(Mockito.anyString()))
+        .thenReturn(userWithApiKeys("oldKey,1,1"));
+    when(cacheManager.getCache("api_key")).thenReturn(apiKeyCache);
+    Mockito.doThrow(new IllegalStateException("redis down")).when(apiKeyCache).evict("oldKey");
+    assertNotNull(keycloakSecurityProviderInterfaceService.createApiKey("userId", 1L, 1L));
+  }
+
+  /**
+   * When Keycloak cannot be updated, the old key is still valid and is not evicted (VG-039).
+   */
+  @Test
+  public void createApiKeyUpdateFailureEvictsNothing() {
+    UserRepresentation user = userWithApiKeys("oldKey,1,1");
+    when(keycloakConnectorService.getUser(Mockito.anyString())).thenReturn(user);
+    when(cacheManager.getCache("api_key")).thenReturn(apiKeyCache);
+    Mockito.doThrow(new IllegalStateException("keycloak down")).when(keycloakConnectorService)
+        .updateUser(user);
+
+    try {
+      keycloakSecurityProviderInterfaceService.createApiKey("userId", 1L, 1L);
+      Assert.fail("The Keycloak failure must be propagated");
+    } catch (IllegalStateException | EEAException e) {
+      Mockito.verifyNoInteractions(apiKeyCache);
+    }
+  }
+
+  /**
+   * Failed api key lookups (null result) must not be cached (VG-039).
+   *
+   * @throws NoSuchMethodException the no such method exception
+   */
+  @Test
+  public void authenticateApiKeyDoesNotCacheNullResults() throws NoSuchMethodException {
+    Cacheable cacheable = KeycloakSecurityProviderInterfaceService.class
+        .getMethod("authenticateApiKey", String.class).getAnnotation(Cacheable.class);
+    assertNotNull(cacheable);
+    Assert.assertArrayEquals(new String[] {"api_key"}, cacheable.value());
+    Assert.assertEquals("#result == null", cacheable.unless());
+  }
+
+  private UserRepresentation userWithApiKeys(String... storedKeys) {
+    UserRepresentation user = new UserRepresentation();
+    Map<String, List<String>> attributes = new HashMap<>();
+    attributes.put("ApiKeys", new ArrayList<>(Arrays.asList(storedKeys)));
+    user.setAttributes(attributes);
+    return user;
+  }
+
+  /**
    * Creates the api key user not found error.
    *
    * @throws EEAException the EEA exception
@@ -562,6 +837,82 @@ public class KeycloakSecurityProviderInterfaceServiceTest {
 
     TokenVO result = keycloakSecurityProviderInterfaceService.authenticateApiKey("ApiKey1");
     Assert.assertNull(result);
+  }
+
+  /**
+   * Authenticate api key with only a prefix of the stored key must fail (VG-037).
+   */
+  @Test
+  public void authenticateApiKeyPrefixRejected() {
+    mockUserWithApiKeys("3f2a9c1e-0000-4000-8000-000000000001,1,1");
+
+    Assert.assertNull(keycloakSecurityProviderInterfaceService.authenticateApiKey("3"));
+    Assert.assertNull(keycloakSecurityProviderInterfaceService.authenticateApiKey("3f2a"));
+    Assert.assertNull(keycloakSecurityProviderInterfaceService
+        .authenticateApiKey("3f2a9c1e-0000-4000-8000-00000000000"));
+  }
+
+  /**
+   * Authenticate api key with the dataflow/provider suffix appended must fail (VG-037).
+   */
+  @Test
+  public void authenticateApiKeyWithStoredSuffixRejected() {
+    mockUserWithApiKeys("ApiKey1,1,1");
+
+    Assert.assertNull(keycloakSecurityProviderInterfaceService.authenticateApiKey("ApiKey1,"));
+    Assert.assertNull(keycloakSecurityProviderInterfaceService.authenticateApiKey("ApiKey1,1,1"));
+  }
+
+  /**
+   * Authenticate api key: a key sharing a prefix with another user's key authenticates only its
+   * own user (VG-037).
+   */
+  @Test
+  public void authenticateApiKeySharedPrefixMatchesOnlyExactUser() {
+    UserRepresentation user1 = new UserRepresentation();
+    Map<String, List<String>> attributes1 = new HashMap<>();
+    attributes1.put("ApiKeys", new ArrayList<>(Arrays.asList("abc,1,1")));
+    user1.setAttributes(attributes1);
+    user1.setId("userId1");
+    user1.setUsername("userName1");
+    UserRepresentation user2 = new UserRepresentation();
+    Map<String, List<String>> attributes2 = new HashMap<>();
+    attributes2.put("ApiKeys", new ArrayList<>(Arrays.asList("abcdef,2,2")));
+    user2.setAttributes(attributes2);
+    user2.setId("userId2");
+    user2.setUsername("userName2");
+    when(keycloakConnectorService.getUsers())
+        .thenReturn(new UserRepresentation[] {user1, user2});
+    when(keycloakConnectorService.getGroupsByUser(Mockito.anyString()))
+        .thenReturn(new GroupInfo[0]);
+    when(keycloakConnectorService.getUserRoles(Mockito.anyString()))
+        .thenReturn(new RoleRepresentation[0]);
+
+    TokenVO result = keycloakSecurityProviderInterfaceService.authenticateApiKey("abc");
+    Assert.assertNotNull(result);
+    Assert.assertEquals("userId1", result.getUserId());
+  }
+
+  /**
+   * Authenticate api key with a blank key fails without reading users (VG-037).
+   */
+  @Test
+  public void authenticateApiKeyBlankRejected() {
+    Assert.assertNull(keycloakSecurityProviderInterfaceService.authenticateApiKey(""));
+    Assert.assertNull(keycloakSecurityProviderInterfaceService.authenticateApiKey(" "));
+    Assert.assertNull(keycloakSecurityProviderInterfaceService.authenticateApiKey(null));
+    Mockito.verify(keycloakConnectorService, Mockito.never()).getUsers();
+  }
+
+  private void mockUserWithApiKeys(String... storedKeys) {
+    UserRepresentation userRepresentation = new UserRepresentation();
+    Map<String, List<String>> attributes = new HashMap<>();
+    attributes.put("ApiKeys", new ArrayList<>(Arrays.asList(storedKeys)));
+    userRepresentation.setAttributes(attributes);
+    userRepresentation.setId("userId1");
+    userRepresentation.setUsername("userName1");
+    when(keycloakConnectorService.getUsers())
+        .thenReturn(new UserRepresentation[] {userRepresentation});
   }
 
   /**
@@ -731,6 +1082,7 @@ public class KeycloakSecurityProviderInterfaceServiceTest {
     userRepresentation.setUsername("userName1");
     userRepresentation.setEmail("userName1@reportnet.net");
     when(keycloakConnectorService.getUsers()).thenReturn(userRepresentations);
+    when(keycloakConnectorService.getUser("userId1")).thenReturn(keycloakUser("userId1", true));
 
     // Configuration of group info for the user "userId1"
     GroupInfo[] groupInfos = new GroupInfo[1];
@@ -758,6 +1110,55 @@ public class KeycloakSecurityProviderInterfaceServiceTest {
     Assert.assertEquals("Dataflow-1-LEAD_REPORTER", result.getGroups().iterator().next());
     Assert.assertEquals("LEAD_REPORTER", result.getRoles().iterator().next());
     Mockito.verify(keycloakConnectorService, Mockito.times(1)).getUsers();
+  }
+
+  private static UserRepresentation keycloakUser(String id, boolean enabled) {
+    UserRepresentation user = new UserRepresentation();
+    user.setId(id);
+    user.setUsername("userName1");
+    user.setEmail("userName1@reportnet.net");
+    user.setEnabled(enabled);
+    return user;
+  }
+
+  /** Caches one user "userId1" with the email userName1@reportnet.net, enabled when cached. */
+  private void cacheUserForEmailLogin() {
+    List<UserRepresentation> users = new ArrayList<>();
+    users.add(keycloakUser("userId1", true));
+    ReflectionTestUtils.setField(keycloakSecurityProviderInterfaceService, "users", users);
+  }
+
+  @Test
+  public void authenticateEmailRefusesAccountDisabledInKeycloak() {
+    cacheUserForEmailLogin();
+    when(keycloakConnectorService.getUser("userId1")).thenReturn(keycloakUser("userId1", false));
+
+    Assert.assertNull(
+        keycloakSecurityProviderInterfaceService.authenticateEmail("userName1@reportnet.net"));
+    Mockito.verify(keycloakConnectorService, Mockito.never()).getGroupsByUser(Mockito.any());
+    Mockito.verify(keycloakConnectorService, Mockito.never()).getUserRoles(Mockito.any());
+  }
+
+  @Test
+  public void authenticateEmailRefusesAccountNoLongerInKeycloak() {
+    cacheUserForEmailLogin();
+    when(keycloakConnectorService.getUser("userId1")).thenReturn(null);
+
+    Assert.assertNull(
+        keycloakSecurityProviderInterfaceService.authenticateEmail("userName1@reportnet.net"));
+    Mockito.verify(keycloakConnectorService, Mockito.never()).getGroupsByUser(Mockito.any());
+  }
+
+  @Test
+  public void authenticateEmailRefusesAccountDeletedFromKeycloak() {
+    cacheUserForEmailLogin();
+    // What Keycloak's admin API answers for a deleted user, as the RestTemplate raises it
+    when(keycloakConnectorService.getUser("userId1")).thenThrow(
+        HttpClientErrorException.create(HttpStatus.NOT_FOUND, "Not Found", null, null, null));
+
+    Assert.assertNull(
+        keycloakSecurityProviderInterfaceService.authenticateEmail("userName1@reportnet.net"));
+    Mockito.verify(keycloakConnectorService, Mockito.never()).getGroupsByUser(Mockito.any());
   }
 
   @Test

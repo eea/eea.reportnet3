@@ -127,6 +127,26 @@ public class UserRoleServiceImplTest {
   }
 
   @Test
+  public void downloadUsersByCountryOtherDataflowFileTest() throws IOException {
+    // the file of dataflow 2 exists, but the request is authorised for dataflow 1
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("ums-public");
+    java.nio.file.Path folder = base.resolve("dataflow-2-UsersByCountry");
+    java.nio.file.Files.createDirectories(folder);
+    java.nio.file.Files.createFile(folder.resolve("dataflow-2-UsersByCountry.csv"));
+    org.springframework.test.util.ReflectionTestUtils.setField(userRoleService, "pathPublicFile",
+        base.toString());
+    try {
+      userRoleService.downloadUsersByCountry(1L, "dataflow-2-UsersByCountry.csv");
+      org.junit.Assert.fail("Expected 404");
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+    }
+    // the dataflow's own file is still served
+    assertEquals("dataflow-2-UsersByCountry.csv",
+        userRoleService.downloadUsersByCountry(2L, "dataflow-2-UsersByCountry.csv").getName());
+  }
+
+  @Test
   public void exportUsersByCountryTest() throws IOException, EEAException {
     NotificationVO notification = new NotificationVO();
     notification.setDataflowId(1L);
