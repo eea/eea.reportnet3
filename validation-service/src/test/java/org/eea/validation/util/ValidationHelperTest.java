@@ -589,4 +589,15 @@ public class ValidationHelperTest {
         .releaseKafkaEvent(Mockito.any(EEAEventVO.class));
   }
 
+  @Test
+  public void composeListQuerySplitsValuesOnCommas() {
+    Assert.assertEquals("('Table1','Table2')", validationHelper.composeListQuery("Table1,Table2"));
+  }
+
+  @Test
+  public void composeListQueryDoublesQuotesSoValueCannotCloseTheLiteral() {
+    Assert.assertEquals("('x'') or (''1''=''1','Table2')",
+        validationHelper.composeListQuery("x') or ('1'='1,Table2"));
+  }
+
 }

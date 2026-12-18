@@ -3626,6 +3626,55 @@ DatasetServiceTest {
   }
 
   @Test
+  public void downloadExportedFileDLWithPreparationCodeTest() throws IOException, EEAException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("export-dl");
+    java.nio.file.Files.createDirectories(base.resolve("dataset-1").resolve("Austria_a"));
+    java.nio.file.Files.createFile(base.resolve("dataset-1").resolve("Austria_a").resolve("file.csv"));
+    ReflectionTestUtils.setField(datasetService, "exportDLPath", base.toString());
+    Assert.assertEquals("file.csv",
+        datasetService.downloadExportedFileDL(1L, "file.csv", "Austria_a").getName());
+  }
+
+  @Test
+  public void downloadExportedFileDLWithoutPreparationCodeTest() throws IOException, EEAException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("export-dl");
+    java.nio.file.Files.createDirectories(base.resolve("dataset-1"));
+    java.nio.file.Files.createFile(base.resolve("dataset-1").resolve("file.csv"));
+    ReflectionTestUtils.setField(datasetService, "exportDLPath", base.toString());
+    Assert.assertEquals("file.csv",
+        datasetService.downloadExportedFileDL(1L, "file.csv", null).getName());
+  }
+
+  @Test
+  public void downloadExportedFileDLPreparationCodeOutsideDatasetFolderTest() throws IOException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("export-dl");
+    java.nio.file.Files.createDirectories(base.resolve("dataset-1"));
+    java.nio.file.Files.createDirectories(base.resolve("dataset-2"));
+    java.nio.file.Files.createFile(base.resolve("dataset-2").resolve("file.csv"));
+    ReflectionTestUtils.setField(datasetService, "exportDLPath", base.toString());
+    try {
+      datasetService.downloadExportedFileDL(1L, "file.csv", "../dataset-2");
+      Assert.fail("Expected the file not to be served");
+    } catch (EEAException e) {
+      Assert.assertEquals(EEAErrorMessage.FILE_NOT_FOUND, e.getMessage());
+    }
+  }
+
+  @Test
+  public void downloadExportedFileDLPreparationCodeOfDatasetFolderTest() throws IOException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("export-dl");
+    java.nio.file.Files.createDirectories(base.resolve("dataset-1"));
+    java.nio.file.Files.createFile(base.resolve("file.csv"));
+    ReflectionTestUtils.setField(datasetService, "exportDLPath", base.toString());
+    try {
+      datasetService.downloadExportedFileDL(1L, "file.csv", "..");
+      Assert.fail("Expected the file not to be served");
+    } catch (EEAException e) {
+      Assert.assertEquals(EEAErrorMessage.FILE_NOT_FOUND, e.getMessage());
+    }
+  }
+
+  @Test
   public void getTotalFailedValidationsByIdDatasetTest() {
     FailedValidationsDatasetVO failedValidationsDatasetVO = new FailedValidationsDatasetVO();
     failedValidationsDatasetVO.setIdDataset(1L);

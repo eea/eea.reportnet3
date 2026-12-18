@@ -22,8 +22,10 @@ import org.eea.exception.EEAErrorMessage;
 import org.eea.exception.EEAException;
 import org.eea.interfaces.controller.dataset.DatasetController.DataSetControllerZuul;
 import org.eea.interfaces.controller.dataset.DatasetMetabaseController.DataSetMetabaseControllerZuul;
+import org.eea.interfaces.controller.dataset.DatasetSnapshotController.DataSetSnapshotControllerZuul;
 import org.eea.interfaces.controller.recordstore.RecordStoreController;
 import org.eea.interfaces.vo.dataset.DataSetMetabaseVO;
+import org.eea.interfaces.vo.metabase.SnapshotVO;
 import org.eea.interfaces.vo.dataset.enums.DatasetRunningStatusEnum;
 import org.eea.interfaces.vo.dataset.enums.DatasetTypeEnum;
 import org.eea.interfaces.vo.recordstore.ConnectionDataVO;
@@ -126,6 +128,14 @@ public class RecordStoreControllerImpl implements RecordStoreController {
 
   @Autowired
   private S3Service s3Service;
+
+  /** The dataset snapshot controller zuul. */
+  @Autowired
+  private DataSetSnapshotControllerZuul dataSetSnapshotControllerZuul;
+
+  /** The snapshot id at the start of a snapshot file name: snapshot_{id}_... */
+  private static final java.util.regex.Pattern SNAPSHOT_FILE_NAME =
+      java.util.regex.Pattern.compile("^snapshot_(\\d{1,18})_");
 
 
   /**
@@ -550,7 +560,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    * @throws IOException
    */
   @HystrixCommand
-  @PreAuthorize("isAuthenticated()")
+  @PreAuthorize("hasAnyRole('ADMIN','FEIGN')")
   @PostMapping(value = "/restoreSpecificFileSnapshotData")
   @ApiOperation(value = "Restore specific snapshot data", hidden = true)
   @ApiResponse(code = 500, message = "Could not restore the specific snapshot data")
@@ -640,7 +650,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    * @return
    */
   @HystrixCommand
-  @PreAuthorize("isAuthenticated()")
+  @PreAuthorize("hasAnyRole('ADMIN','FEIGN')")
   @GetMapping(value = "/findReleaseTaskByTaskId/{taskId}")
   @ApiOperation(value = "Find the release task by task id", hidden = true)
   public TaskVO findReleaseTaskByTaskId(
@@ -682,7 +692,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    * @param isMaterialized the is materialized
    */
   @PutMapping("/createUpdateQueryView")
-  @PreAuthorize("isAuthenticated()")
+  @PreAuthorize("secondLevelAuthorize(#datasetId,'DATASET_CUSTODIAN','DATASET_STEWARD','DATASET_STEWARD_SUPPORT','DATASCHEMA_CUSTODIAN','DATASCHEMA_STEWARD','DATASCHEMA_EDITOR_WRITE','EUDATASET_CUSTODIAN','EUDATASET_STEWARD','EUDATASET_STEWARD_SUPPORT','TESTDATASET_CUSTODIAN','TESTDATASET_STEWARD','TESTDATASET_STEWARD_SUPPORT','REFERENCEDATASET_CUSTODIAN','REFERENCEDATASET_STEWARD','DATACOLLECTION_CUSTODIAN','DATACOLLECTION_STEWARD','DATACOLLECTION_STEWARD_SUPPORT') OR hasAnyRole('ADMIN')")
   @ApiOperation(value = "Creates or updates a View", hidden = true)
   public void createUpdateView(
           @ApiParam(value = "Dataset Id", example = "0") @RequestParam("datasetId") Long datasetId,
@@ -731,7 +741,7 @@ public class RecordStoreControllerImpl implements RecordStoreController {
    * @param forSplitting
    */
   @HystrixCommand
-  @PreAuthorize("isAuthenticated()")
+  @PreAuthorize("hasAnyRole('ADMIN','FEIGN')")
   @PostMapping(value = "/restoreSpecificFileSnapshotDataNoProcess")
   @ApiOperation(value = "Restore specific snapshot data", hidden = true)
   @ApiResponse(code = 500, message = "Could not restore the specific snapshot data")
@@ -790,6 +800,16 @@ public class RecordStoreControllerImpl implements RecordStoreController {
 
     String user = SecurityContextHolder.getContext().getAuthentication().getName();
     File file = new File(new File(pathSnapshot), FilenameUtils.getName(fileName));
+    // only the files of a snapshot of this dataset can be downloaded
+    java.util.regex.Matcher snapshotFile = SNAPSHOT_FILE_NAME.matcher(FilenameUtils.getName(fileName));
+    SnapshotVO snapshot = snapshotFile.find()
+        ? dataSetSnapshotControllerZuul.getById(Long.valueOf(snapshotFile.group(1)))
+        : null;
+    if (null == snapshot || !datasetId.equals(snapshot.getDatasetId())) {
+      LOG.error("Rejected download of snapshot file {} that is not of datasetId {}", fileName,
+          datasetId);
+      throw new EEAException(EEAErrorMessage.FILE_NOT_FOUND);
+    }
     if (!file.exists()) {
       LOG.error("Error downloading file {}, file doesn't exist", fileName);
       throw new EEAException(EEAErrorMessage.FILE_NOT_FOUND);

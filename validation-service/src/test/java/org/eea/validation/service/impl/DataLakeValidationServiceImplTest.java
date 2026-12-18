@@ -105,19 +105,64 @@ public class DataLakeValidationServiceImplTest {
     assertFalse(sql, sql.contains("limit 1"));
     assertFalse(sql, sql.contains("--"));
   }
-
+  
+  @Test
+  public void findGroupRecordsByFilterShortCodeTest() {
+    String sql = runShortCodeQuery("FIELD_001", 1, true);
+    assertTrue(sql, sql.contains(" and shortCode like '%FIELD_001%' "));
+  }
+  
+  @Test
+  public void findGroupRecordsByFilterNullShortCodeAddsNoFilterTest() {
+    String sql = runShortCodeQuery(null, 1, true);
+    assertFalse(sql, sql.contains("shortCode like"));
+  }
+  
+  @Test
+  public void findGroupRecordsByFilterInjectedShortCodeStaysPlainTextTest() {
+    String sql = runShortCodeQuery("x%' OR '1' like '1", 1, true);
+    assertTrue(sql, sql.contains(" and shortCode like '%x%'' OR ''1'' like ''1%' "));
+  }
+  
+  @Test
+  public void findGroupRecordsByFilterWithoutIdRuleBranchInjectedShortCodeTest() {
+    String sql = runShortCodeQuery("x' UNION ALL SELECT secret FROM other --", 0, false);
+    assertTrue(sql, sql.contains(" and shortCode like '%x'' UNION ALL SELECT secret FROM other --%' "));
+  }
+  
+  @Test
+  public void findGroupRecordsByFilterPreparationSetShortCodeWithQuoteTest() {
+    s3PathResolver.setPreparationCode("0A2");
+    String sql = runShortCodeQuery("O'BRIEN_003", null, true);
+    assertTrue(sql, sql.contains(" and shortCode like '%O''BRIEN_003%' "));
+  }
+  
   /**
    * Runs findGroupRecordsByFilter with the given sort and returns the SQL sent to Dremio.
    *
    * @param idRuleColumns the result of the "has id_rule" check: above 0 takes the id_rule branch
    */
-  @SuppressWarnings("unchecked")
   private String runQuery(String headerField, boolean asc, int idRuleColumns) {
+    return runQuery(null, headerField, asc, idRuleColumns, true);
+  }
+  
+  /**
+   * Runs findGroupRecordsByFilter with the given short code and returns the SQL sent to Dremio.
+   *
+   * @param idRuleColumns the result of the "has id_rule" check: above 0 takes the id_rule branch
+   */
+  private String runShortCodeQuery(String shortCode, Integer idRuleColumns, boolean paged) {
+    return runQuery(shortCode, null, true, idRuleColumns, paged);
+  }
+
+  @SuppressWarnings("unchecked")
+  private String runQuery(String shortCode, String headerField, boolean asc, Integer idRuleColumns,
+      boolean paged) {
     org.mockito.Mockito.clearInvocations(dremioJdbcTemplate);
     when(dremioJdbcTemplate.queryForObject(anyString(), eq(Integer.class)))
         .thenReturn(idRuleColumns);
     dataLakeValidationService.findGroupRecordsByFilter(s3PathResolver, null, null, null, null,
-        null, PageRequest.of(0, 20), headerField, asc, true);
+        shortCode, PageRequest.of(0, 20), headerField, asc, paged);
     ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
     verify(dremioJdbcTemplate).query(sqlCaptor.capture(), any(RowMapper.class));
     List<String> queries = sqlCaptor.getAllValues();

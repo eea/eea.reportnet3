@@ -364,6 +364,45 @@ public class FileTreatmentHelperTest {
     }
   }
 
+  @Test
+  public void testDownloadImportedFile_success() throws Exception {
+    String basePath =
+            Objects.requireNonNull(this.getClass().getClassLoader().getResource("")).getPath();
+    File datasetFolder = new File(basePath, "2001");
+    datasetFolder.mkdir();
+    FileUtils.writeStringToFile(new File(datasetFolder, "file.csv"), "test-content", "UTF-8");
+
+    try {
+      org.springframework.http.ResponseEntity<?> response =
+              fileTreatmentHelper.downloadImportedFile(1L, 2001L, "file.csv");
+      // close the streamed file so the folder can be deleted
+      ((org.springframework.core.io.InputStreamResource) response.getBody()).getInputStream().close();
+      Assert.assertEquals(org.springframework.http.HttpStatus.OK, response.getStatusCode());
+    } finally {
+      FileUtils.deleteDirectory(datasetFolder);
+    }
+  }
+
+  @Test
+  public void testDownloadImportedFile_fileOfAnotherDataset() throws Exception {
+    String basePath =
+            Objects.requireNonNull(this.getClass().getClassLoader().getResource("")).getPath();
+    File datasetFolder = new File(basePath, "2001");
+    File otherDatasetFolder = new File(basePath, "2002");
+    datasetFolder.mkdir();
+    otherDatasetFolder.mkdir();
+    FileUtils.writeStringToFile(new File(otherDatasetFolder, "file.csv"), "test-content", "UTF-8");
+
+    try {
+      Assert.assertNotEquals("The file of another dataset must not be served",
+              org.springframework.http.HttpStatus.OK,
+              fileTreatmentHelper.downloadImportedFile(1L, 2001L, "../2002/file.csv").getStatusCode());
+    } finally {
+      FileUtils.deleteDirectory(datasetFolder);
+      FileUtils.deleteDirectory(otherDatasetFolder);
+    }
+  }
+
 
   /**
    * Import file data csv test.

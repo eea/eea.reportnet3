@@ -683,7 +683,7 @@ public class ValidationControllerImpl implements ValidationController {
   }
 
   @Override
-  @GetMapping(value = "/listInProgressValidationTasks/{timeInMinutes}")
+  @GetMapping(value = "/private/listInProgressValidationTasks/{timeInMinutes}")
   @ApiOperation(value = "Lists the validation tasks that are in progress for more than the specified period of time", hidden = true)
   public List<BigInteger> listInProgressValidationTasksThatExceedTime(@ApiParam(
           value = "Time limit in minutes that in progress validation tasks exceed",
@@ -695,6 +695,23 @@ public class ValidationControllerImpl implements ValidationController {
       LOG.error("Error while finding in progress tasks that exceed " + timeInMinutes + " minutes " + e.getMessage());
       return new ArrayList<>();
     }
+  }
+
+  /**
+   * Lists, for admins, the validation tasks that are in progress for more than the given number of
+   * minutes. Same result as the internal route used by the orchestrator, behind a login with the
+   * ADMIN role.
+   *
+   * @param timeInMinutes the time limit in minutes
+   * @return the ids of the tasks
+   */
+  @GetMapping(value = "/listInProgressValidationTasks/{timeInMinutes}")
+  @PreAuthorize("hasAnyRole('ADMIN')")
+  @ApiOperation(value = "Lists the validation tasks that are in progress for more than the specified period of time (admin)", hidden = true)
+  public List<BigInteger> listInProgressValidationTasksForAdmin(@ApiParam(
+          value = "Time limit in minutes that in progress validation tasks exceed",
+          example = "15") @PathVariable("timeInMinutes") long timeInMinutes) {
+    return listInProgressValidationTasksThatExceedTime(timeInMinutes);
   }
 
   /**

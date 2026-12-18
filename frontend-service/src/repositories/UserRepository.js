@@ -17,7 +17,10 @@ export const UserRepository = {
   login: async code => await HTTPRequester.post({ url: getUrl(UserConfig.login, { code }) }),
 
   oldLogin: async (userName, password) =>
-    await HTTPRequester.post({ url: getUrl(UserConfig.oldLogin, { userName, password }) }),
+    await HTTPRequester.post({
+      url: getUrl(UserConfig.oldLogin),
+      data: new URLSearchParams({ username: userName, password })
+    }),
 
   updateConfiguration: async userConfiguration =>
     await HTTPRequester.update({
@@ -26,10 +29,14 @@ export const UserRepository = {
       data: parseUserConfiguration(userConfiguration)
     }),
 
-  logout: async refreshToken => await HTTPRequester.post({ url: getUrl(UserConfig.logout, { refreshToken }) }),
+  logout: async refreshToken =>
+    await HTTPRequester.post({ url: getUrl(UserConfig.logout), data: new URLSearchParams({ refreshToken }) }),
 
   refreshToken: async refreshToken =>
-    await HTTPRequester.post({ url: getUrl(UserConfig.refreshToken, { refreshToken }) })
+    await HTTPRequester.post({
+      url: getUrl(UserConfig.refreshToken),
+      data: new URLSearchParams({ refreshToken })
+    })
 };
 
 const parseUserConfiguration = userConfiguration => {

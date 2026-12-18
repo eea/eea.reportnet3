@@ -208,7 +208,7 @@ public interface UserManagementController {
    *
    * @param resources the resources
    */
-  @PutMapping("/add_user_to_resources")
+  @PutMapping("/private/add_user_to_resources")
   void addUserToResources(@RequestBody List<ResourceAssignationVO> resources);
 
   /**
@@ -290,7 +290,7 @@ public interface UserManagementController {
    *
    * @return the token vo
    */
-  @PostMapping("/authenticateByEmail")
+  @PostMapping("/private/authenticateByEmail")
   TokenVO authenticateUserByEmail(@RequestParam("email") String email);
 
   /**
@@ -328,7 +328,7 @@ public interface UserManagementController {
    *
    * @param resources the resources
    */
-  @DeleteMapping("/remove_user_from_resources")
+  @DeleteMapping("/private/remove_user_from_resources")
   void removeUserFromResources(@RequestBody List<ResourceAssignationVO> resources);
 
   /**

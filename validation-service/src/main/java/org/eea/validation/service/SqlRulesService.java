@@ -145,4 +145,13 @@ public interface SqlRulesService {
    * @return
    */
   String getTableNameByRule(Rule rule, String dataSetSchemaId);
+
+  /**
+   * Whether the query refers to a Dremio source of the buckets, a Dremio system table, a user home
+   * space or a unicode identifier.
+   *
+   * @param query the query
+   * @return true, if it does
+   */
+  boolean referencesDremioSource(String query);
 }

@@ -7,6 +7,7 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.util.*;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.eea.dataflow.integration.executor.fme.domain.FMEAsyncJob;
@@ -70,6 +71,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.UriComponentsBuilder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -91,6 +93,10 @@ public class FMECommunicationServiceImpl implements FMECommunicationService {
 
   /** The Constant ACCEPT: {@value}. */
   private static final String ACCEPT = "Accept";
+
+  /** Allowed FME repository names: letters, digits, '.', '_', '~', space, '-'; not "." or "..". */
+  private static final Pattern REPOSITORY_NAME_PATTERN =
+      Pattern.compile("^(?!\\.{1,2}$)[\\p{L}\\p{N}._~ -]+$");
 
   /** The fme host. */
   @Value("${integration.fme.host}")
@@ -497,9 +503,12 @@ public class FMECommunicationServiceImpl implements FMECommunicationService {
    */
   @Override
   public FMECollectionVO findItems(String repository, Long datasetId) {
+    if (!isValidRepositoryName(repository)) {
+      LOG.warn("Invalid FME repository name for datasetId {}", datasetId);
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid FME repository name");
+    }
 
     Map<String, String> uriParams = new HashMap<>();
-    uriParams.put("repository", repository);
     uriParams.put("type", "workspace");
     Map<String, String> headerInfo = new HashMap<>();
     headerInfo.put(ACCEPT, APPLICATION_JSON);
@@ -509,15 +518,31 @@ public class FMECommunicationServiceImpl implements FMECommunicationService {
     HttpEntity<Void> request =
             createHttpRequest(null, uriParams, headerInfo, dataset.getDataflowId());
 
+    // The repository name is encoded as one path segment; a URI is passed so RestTemplate does not
+    // encode it again
     ResponseEntity<FMECollection> responseEntity = this.restTemplate.exchange(uriComponentsBuilder
-        .scheme(fmeScheme).host(fmeHost).path("fmeapiv4/repositories/{repository}/items")
-        .buildAndExpand(uriParams).toString(), HttpMethod.GET, request, FMECollection.class);
+        .scheme(fmeScheme).host(fmeHost)
+        .pathSegment("fmeapiv4", "repositories", repository, "items").build().encode().toUri(),
+        HttpMethod.GET, request, FMECollection.class);
 
     FMECollection result =
             Optional.ofNullable(responseEntity).map(ResponseEntity::getBody).orElse(null);
 
     return fmeCollectionMapper.entityToClass(result);
 
+  }
+
+  /**
+   * Checks that the repository name can be used as one part of the FME address: not blank and made
+   * only of the allowed characters.
+   *
+   * @param repository the repository
+   *
+   * @return true, if the name can be used in the FME address
+   */
+  private static boolean isValidRepositoryName(String repository) {
+    return StringUtils.isNotBlank(repository)
+        && REPOSITORY_NAME_PATTERN.matcher(repository).matches();
   }
 
   /**

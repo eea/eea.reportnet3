@@ -330,7 +330,7 @@ export const ManagePreparationSets = ({
           <p
             dangerouslySetInnerHTML={{
               __html: TextUtils.parseText(resourcesContext.messages['confirmDeletePreparationSet'], {
-                setName: state.preparationSetName
+                setName: TextUtils.escapeHtml(state.preparationSetName)
               })
             }}></p>
         </ConfirmDialog>

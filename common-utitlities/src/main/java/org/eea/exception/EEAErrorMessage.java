@@ -23,6 +23,9 @@ public final class EEAErrorMessage {
   /** The Constant INVALID_DATE: {@value}. */
   public static final String INVALID_DATE = "Not a valid date";
 
+  /** The Constant INVALID_ARGUMENT: {@value}. */
+  public static final String INVALID_ARGUMENT = "Invalid argument";
+
   /** The Constant NOT_DESIGN_DATAFLOW: {@value}. */
   public static final String NOT_DESIGN_DATAFLOW = "Not a DESIGN dataflow";
 

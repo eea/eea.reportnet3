@@ -30,6 +30,7 @@ import org.eea.dataset.service.helper.FileTreatmentHelper;
 import org.eea.dataset.service.model.ImportFileInDremioInfo;
 import org.eea.exception.EEAErrorMessage;
 import org.eea.exception.EEAException;
+import org.eea.exception.EEAIllegalArgumentException;
 import org.eea.interfaces.controller.communication.NotificationController.NotificationControllerZuul;
 import org.eea.interfaces.controller.dataflow.DataFlowController.DataFlowControllerZuul;
 import org.eea.interfaces.controller.dataflow.RepresentativeController.RepresentativeControllerZuul;
@@ -202,6 +203,15 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
     private static final Pattern CSV_WITH_UUID_PATTERN = Pattern.compile(
             "^.+?_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.csv$"
     );
+    
+    /**
+     * A big-data record id is always a UUID generated server-side (UUID.randomUUID()), both when a
+     * record is created manually and when a row is imported, so any recordId that reaches a Dremio
+     * statement must match this exact form. Rejecting anything else closes CWE-89 at every
+     * record-update / delete / cascade / attachment site at once.
+     */
+    private static final Pattern RECORD_ID_UUID = Pattern.compile(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
     private String ETL_IMPORT_FOLDER = "etlImport_%s";
 
@@ -1154,6 +1164,19 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
     }
 
     /**
+     * Validates that a record id is a UUID before it is written into a Dremio statement (CWE-89).
+     * The message carries the name of the offending argument.
+     *
+     * @param recordId the record id coming from the request
+     * @throws EEAIllegalArgumentException if the record id is null or not a UUID
+     */
+    private void validateRecordId(String recordId) throws EEAIllegalArgumentException {
+        if (recordId == null || !RECORD_ID_UUID.matcher(recordId).matches()) {
+            throw new EEAIllegalArgumentException(PARQUET_RECORD_ID_COLUMN_HEADER);
+        }
+    }
+
+    /**
      * Gets the attachment for big data dataflows.
      *
      * @param datasetId the dataset id
@@ -1170,8 +1193,9 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
     @SneakyThrows
     @Override
     public AttachmentDLVO getAttachmentDL(Long datasetId, String preparationCode, Long dataflowId, Long providerId, String tableSchemaName,
-                                          String fieldName, String fileName, String recordId, String dataProviderCode) {
+                                          String fieldName, String fileName, String recordId, String dataProviderCode) throws EEAException {
 
+        validateRecordId(recordId);
         final String fileNameInS3 = fieldName + "_" + recordId + "." + FilenameUtils.getExtension(fileName);
         final DatasetTypeEnum datasetType = datasetMetabaseService.getDatasetType(datasetId);
         final S3PathResolver s3PathResolver = new S3PathResolver(dataflowId, (providerId != null) ? providerId : 0L, datasetId, tableSchemaName, fileNameInS3);
@@ -1229,7 +1253,8 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
     @SneakyThrows
     @Override
     public void deleteAttachmentDL(@DatasetId Long datasetId, String preparationCode, Long dataflowId, Long providerId, String tableSchemaName,
-                                   String fieldName, String fileName, String recordId) {
+                                   String fieldName, String fileName, String recordId) throws EEAException {
+        validateRecordId(recordId);
         providerId = providerId != null ? providerId : 0L;
         final S3PathResolver s3IcebergTablePathResolver = new S3PathResolver(dataflowId, providerId, datasetId, tableSchemaName, tableSchemaName, S3_TABLE_AS_FOLDER_QUERY_PATH);
         s3IcebergTablePathResolver.setPreparationCode(preparationCode);
@@ -1260,8 +1285,9 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
     @SneakyThrows
     @Override
     public void updateAttachmentDL(@DatasetId Long datasetId, String preparationCode, Long dataflowId, Long providerId, String tableSchemaName,
-                                   String fieldName, MultipartFile multipartFile, String recordId, String previousFileName){
+                                   String fieldName, MultipartFile multipartFile, String recordId, String previousFileName) throws EEAException {
 
+        validateRecordId(recordId);
         providerId = providerId != null ? providerId : 0L;
         final S3PathResolver s3IcebergTablePathResolver = new S3PathResolver(dataflowId, providerId, datasetId, tableSchemaName, tableSchemaName, S3_TABLE_AS_FOLDER_QUERY_PATH);
         s3IcebergTablePathResolver.setPreparationCode(preparationCode);
@@ -1275,7 +1301,9 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
         }
 
         //update attachment file name in attachment field
-        final String updateFileNameColumn = "UPDATE " + icebergTablePath + " SET " + fieldName + "='" + multipartFile.getOriginalFilename()
+        // the file name is written inside SQL quotes, so double its quotes to keep it a plain text value (CWE-89)
+        final String updateFileNameColumn = "UPDATE " + icebergTablePath + " SET " + fieldName + "='"
+                + ParquetConverterServiceImpl.escapeSqlValue(multipartFile.getOriginalFilename())
                 + "' WHERE " + PARQUET_RECORD_ID_COLUMN_HEADER + "='" + recordId + "'";
         final String processId = dremioHelperService.executeSqlStatement(updateFileNameColumn);
         dremioHelperService.checkIfDremioProcessFinishedSuccessfully(updateFileNameColumn, processId, 2000L);
@@ -1823,6 +1851,10 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
 
     @Override
     public void updateRecords(Long dataflowId, Long providerId, Long datasetId, String preparationCode, TableSchemaVO tableSchemaVO, List<RecordVO> records, boolean updateCascadePK) throws Exception {
+        // all ids first: each record below runs its own UPDATE, so a bad id later in the list must not leave a partial update
+        for (RecordVO record : records) {
+            validateRecordId(record.getId());
+        }
         providerId = providerId != null ? providerId : 0L;
         final S3PathResolver s3IcebergTablePathResolver = new S3PathResolver(dataflowId, providerId, datasetId, tableSchemaVO.getNameTableSchema(), tableSchemaVO.getNameTableSchema(), S3_TABLE_AS_FOLDER_QUERY_PATH);
         s3IcebergTablePathResolver.setIsIcebergTable(true);
@@ -1880,6 +1912,7 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
 
     @Override
     public void updateFields(Long dataflowId, Long providerId, Long datasetId, List<FieldVO> fields, String recordId, TableSchemaVO tableSchemaVO, boolean updateCascadePK) throws Exception {
+        validateRecordId(recordId);
         providerId = providerId != null ? providerId : 0L;
         S3PathResolver s3IcebergTablePathResolver = new S3PathResolver(
             dataflowId, providerId, datasetId,
@@ -1918,6 +1951,9 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
 
     @Override
     public void deleteRecord(Long dataflowId, Long providerId, Long datasetId, String preparationCode, TableSchemaVO tableSchemaVO, List<String> recordIds, boolean deleteCascadePK) throws Exception{
+        for (String recordId : recordIds) {
+            validateRecordId(recordId);
+        }
         if (deleteCascadePK) {
             //we need to remove all records in sub tables that are linked to the record
             deleteLinkedRecordsWithCascade(dataflowId, providerId, datasetId, preparationCode, tableSchemaVO, recordIds);
@@ -2471,7 +2507,9 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
                         !dremioHelperService.checkFolderPromoted(s3IcebergSubTablePathResolver, entry.getValue().getNameTableSchema())){
                     continue;
                 }
-                final String getRecordIdsQuery = "SELECT " + PARQUET_RECORD_ID_COLUMN_HEADER + " FROM " + icebergSubTablePath + " WHERE " + entry.getKey().getName() + " = '" + fieldValue + "'";
+                // the stored key value is written inside SQL quotes, so double its quotes to keep it a plain text value (CWE-89);
+                // a null value stays 'null' as before
+                final String getRecordIdsQuery = "SELECT " + PARQUET_RECORD_ID_COLUMN_HEADER + " FROM " + icebergSubTablePath + " WHERE " + entry.getKey().getName() + " = '" + StringUtils.replace(fieldValue, "'", "''") + "'";
                 final List<String> subTableRecordIds = dremioJdbcTemplate.queryForList(getRecordIdsQuery, String.class);
                 if (subTableRecordIds != null && subTableRecordIds.size() > 0) {
                     deleteRecord(dataflowId, providerId, datasetId, preparationCode, entry.getValue(), subTableRecordIds, true);
@@ -3423,7 +3461,7 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
 
         // Preparation
         if (StringUtils.isNotBlank(preparationCode)) {
-            workingParentFolder = new File(importParentfolder.getCanonicalPath() + "/" + preparationCode);
+            workingParentFolder = preparationFolder(importParentfolder, preparationCode).getCanonicalFile();
             if (!workingParentFolder.exists()) {
                 workingParentFolder.mkdir();
             }
@@ -3534,10 +3572,38 @@ public class BigDataDatasetServiceImpl implements BigDataDatasetService {
         File root = new File(importPath);
 
         if (StringUtils.isNotBlank(preparationCode)) {
-            return new File(root, datasetId + "/" + preparationCode);
+            return preparationFolder(new File(root, datasetId), preparationCode);
         }
 
         return new File(root, datasetId);
+    }
+
+    /**
+     * The folder of a preparation under a dataset import folder (VG-031). The preparation code comes from the
+     * request, so it must be a plain name (the rule S3PathResolver applies) that resolves to a folder directly
+     * inside the dataset folder: no "..", separators or absolute paths that would move the import, its ZIP
+     * extraction and its recursive cleanup to another dataset or anywhere else on the disk.
+     *
+     * @param datasetFolder the dataset import folder
+     * @param preparationCode the preparation code, not blank
+     * @return the preparation folder, inside datasetFolder
+     * @throws IllegalArgumentException if the code is not a plain name or resolves outside datasetFolder
+     */
+    protected static File preparationFolder(File datasetFolder, String preparationCode) {
+        if (!S3PathResolver.isValidPreparationCode(preparationCode)) {
+            throw new IllegalArgumentException("Invalid preparation code");
+        }
+        File preparationFolder = new File(datasetFolder, preparationCode);
+        try {
+            Path canonicalDataset = datasetFolder.getCanonicalFile().toPath();
+            Path canonicalPreparation = preparationFolder.getCanonicalFile().toPath();
+            if (!canonicalDataset.equals(canonicalPreparation.getParent())) {
+                throw new IllegalArgumentException("Preparation folder is outside the dataset import folder");
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not resolve the preparation folder", e);
+        }
+        return preparationFolder;
     }
 
     @Override

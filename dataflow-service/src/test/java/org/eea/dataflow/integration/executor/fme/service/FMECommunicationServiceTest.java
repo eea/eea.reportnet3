@@ -5,6 +5,8 @@ import static org.mockito.Mockito.when;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
@@ -46,6 +48,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 @RunWith(MockitoJUnitRunner.class)
 public class FMECommunicationServiceTest {
@@ -182,7 +185,7 @@ public class FMECommunicationServiceTest {
 
     ResponseEntity<FMECollection> checkResult = new ResponseEntity<>(fmeCollection, HttpStatus.OK);
 
-    Mockito.when(restTemplate.exchange(Mockito.anyString(), Mockito.any(HttpMethod.class),
+    Mockito.when(restTemplate.exchange(Mockito.any(URI.class), Mockito.any(HttpMethod.class),
         Mockito.any(HttpEntity.class), Mockito.any(Class.class))).thenReturn(checkResult);
 
     Mockito.when(datasetMetabaseControllerZuul.findDatasetMetabaseById(Mockito.anyLong()))
@@ -192,6 +195,52 @@ public class FMECommunicationServiceTest {
 
     FMECollectionVO result = fmeCommunicationService.findItems("test", 1L);
     Assert.assertEquals(fmeCollectionVO, result);
+  }
+
+  @Test
+  public void testFindItemsEncodesNameAsOnePathSegment() {
+    ReflectionTestUtils.setField(fmeCommunicationService, "fmeHost", "localhost");
+    ReflectionTestUtils.setField(fmeCommunicationService, "fmeScheme", "https");
+    ResponseEntity<FMECollection> checkResult =
+        new ResponseEntity<>(new FMECollection(), HttpStatus.OK);
+    Mockito.when(restTemplate.exchange(Mockito.any(URI.class), Mockito.any(HttpMethod.class),
+        Mockito.any(HttpEntity.class), Mockito.any(Class.class))).thenReturn(checkResult);
+    Mockito.when(datasetMetabaseControllerZuul.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(new DataSetMetabaseVO());
+
+    assertRepositorySentAs("ReportNetTesting", "ReportNetTesting");
+    assertRepositorySentAs("NatureDirectives_RN3", "NatureDirectives_RN3");
+    assertRepositorySentAs("Floods RN3", "Floods%20RN3");
+    assertRepositorySentAs("Donn\u00e9es", "Donn%C3%A9es");
+  }
+
+  @Test
+  public void testFindItemsRefusesInvalidNames() {
+    Arrays.asList(null, "", " ", ".", "..", "../other", "a/b", "a\\b", "test?limit=1",
+        "test#item", "%2e%2e", "a&b").forEach(this::assertRepositoryRefused);
+
+    Mockito.verify(datasetMetabaseControllerZuul, Mockito.never())
+        .findDatasetMetabaseById(Mockito.anyLong());
+    Mockito.verify(restTemplate, Mockito.never()).exchange(Mockito.any(URI.class),
+        Mockito.any(HttpMethod.class), Mockito.any(HttpEntity.class), Mockito.any(Class.class));
+  }
+
+  private void assertRepositorySentAs(String repository, String encodedRepository) {
+    fmeCommunicationService.findItems(repository, 1L);
+
+    URI expected =
+        URI.create("https://localhost/fmeapiv4/repositories/" + encodedRepository + "/items");
+    Mockito.verify(restTemplate).exchange(Mockito.eq(expected), Mockito.eq(HttpMethod.GET),
+        Mockito.any(HttpEntity.class), Mockito.eq(FMECollection.class));
+  }
+
+  private void assertRepositoryRefused(String repository) {
+    try {
+      fmeCommunicationService.findItems(repository, 1L);
+      Assert.fail("Expected repository name to be refused: " + repository);
+    } catch (ResponseStatusException e) {
+      Assert.assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+    }
   }
 
   @Test

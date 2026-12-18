@@ -88,9 +88,10 @@ public interface BigDataDatasetService {
      * @param dataProviderCode the dataProviderCode
      * @return the attachment
      *
+     * @throws EEAException the EEA exception
      */
     AttachmentDLVO getAttachmentDL(@DatasetId Long datasetId, String preparationCode, Long dataflowId, Long providerId, String tableSchemaName,
-                                   String fieldName, String fileName, String recordId, String dataProviderCode);
+                                   String fieldName, String fileName, String recordId, String dataProviderCode) throws EEAException;
 
     /**
      * Delete attachment for big data dataflows.
@@ -107,7 +108,7 @@ public interface BigDataDatasetService {
      * @throws EEAException the EEA exception
      */
     void deleteAttachmentDL(@DatasetId Long datasetId, String preparationCode, Long dataflowId, Long providerId, String tableSchemaName,
-                            String fieldName, String fileName, String recordId);
+                            String fieldName, String fileName, String recordId) throws EEAException;
 
     /**
      * Update attachment for big data dataflows.
@@ -121,9 +122,11 @@ public interface BigDataDatasetService {
      * @param multipartFile the file
      * @param recordId the recordId
      * @param previousFileName the previousFileName
+     *
+     * @throws EEAException the EEA exception
      */
     void updateAttachmentDL(@DatasetId Long datasetId, String preparationCode, Long dataflowId, Long providerId, String tableSchemaName,
-                            String fieldName, MultipartFile multipartFile, String recordId, String previousFileName);
+                            String fieldName, MultipartFile multipartFile, String recordId, String previousFileName) throws EEAException;
 
     /**
      * Convert Parquet To Iceberg Table

@@ -1,9 +1,14 @@
 package org.eea.validation.persistence.data.repository;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
 import javax.persistence.EntityManager;
@@ -12,9 +17,11 @@ import org.eea.interfaces.vo.dataset.enums.EntityTypeEnum;
 import org.eea.interfaces.vo.dataset.enums.ErrorTypeEnum;
 import org.eea.validation.util.ValidationHelper;
 import org.hibernate.Session;
+import org.hibernate.jdbc.ReturningWork;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -108,6 +115,47 @@ public class ValidationRepositoryPaginatedImplTest {
     Mockito.when(entityManager.getDelegate()).thenReturn(session);
     assertNull(validationRepositoryPaginatedImpl.findGroupRecordsByFilter(1L, levelErrorsFilter,
         typeEntityEnum, "Characterisation,SeasionalPeriod", "", null, pageable, "message", true, true));
+  }
+
+  @Test
+  public void findAllRecordsByFilterSortsByKnownColumn() {
+    Query mockedQuery = mock(Query.class);
+    when(entityManager.createQuery(Mockito.anyString())).thenReturn(mockedQuery);
+    validationRepositoryPaginatedImpl.findAllRecordsByFilter(1L, null, null, null, null, pageable,
+        "shortCode", false);
+    ArgumentCaptor<String> query = ArgumentCaptor.forClass(String.class);
+    Mockito.verify(entityManager).createQuery(query.capture());
+    assertTrue(query.getValue().endsWith("order by shortCode desc"));
+  }
+
+  @Test
+  public void findAllRecordsByFilterIgnoresUnknownSortColumn() {
+    Query mockedQuery = mock(Query.class);
+    when(entityManager.createQuery(Mockito.anyString())).thenReturn(mockedQuery);
+    validationRepositoryPaginatedImpl.findAllRecordsByFilter(1L, null, null, null, null, pageable,
+        "(select 1)", true);
+    ArgumentCaptor<String> query = ArgumentCaptor.forClass(String.class);
+    Mockito.verify(entityManager).createQuery(query.capture());
+    assertFalse(query.getValue().contains("order by"));
+  }
+
+  @Test
+  public void findGroupRecordsByFilterDoublesQuotesOfShortCode() throws Exception {
+    Mockito.when(entityManager.getDelegate()).thenReturn(session);
+    validationRepositoryPaginatedImpl.findGroupRecordsByFilter(1L, null, null, null, null,
+        "x' or '1'='1", pageable, null, true, false);
+    ArgumentCaptor<ReturningWork> work = ArgumentCaptor.forClass(ReturningWork.class);
+    Mockito.verify(session).doReturningWork(work.capture());
+
+    Connection connection = mock(Connection.class);
+    PreparedStatement statement = mock(PreparedStatement.class);
+    when(connection.prepareStatement(Mockito.anyString())).thenReturn(statement);
+    when(statement.executeQuery()).thenReturn(mock(ResultSet.class));
+    work.getValue().execute(connection);
+
+    ArgumentCaptor<String> query = ArgumentCaptor.forClass(String.class);
+    Mockito.verify(connection).prepareStatement(query.capture());
+    assertTrue(query.getValue().contains(" and shortCode like '%x'' or ''1''=''1%' "));
   }
 
 

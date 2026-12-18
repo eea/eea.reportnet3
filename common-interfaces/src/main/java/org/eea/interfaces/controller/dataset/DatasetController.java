@@ -924,7 +924,7 @@ public interface DatasetController {
    * @param datasetId
    * @return
    */
-  @DeleteMapping(value = "/deleteLocksToImportProcess/{datasetId}")
+  @DeleteMapping(value = "/private/deleteLocksToImportProcess/{datasetId}")
   void deleteLocksToImportProcess(@PathVariable("datasetId") Long datasetId);
 
 

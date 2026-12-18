@@ -27,6 +27,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * The Class ValidationRepositoryPaginatedImpl.
@@ -38,6 +39,10 @@ public class ValidationRepositoryPaginatedImpl implements ValidationRepositoryPa
 
   private static final String TABLE = "table";
   private static final String FIELD = "field";
+
+  /** The columns the validation lists can be sorted by. */
+  private static final Set<String> SORTABLE_COLUMNS = Set.of("typeEntity", "tableName",
+      "fieldName", "shortCode", "levelError", "message", "numberOfRecords");
 
 
   /** The max errors. */
@@ -168,7 +173,8 @@ public class ValidationRepositoryPaginatedImpl implements ValidationRepositoryPa
    * @return the string
    */
   private String addOrderBy(String headerField, Boolean asc) {
-    return StringUtils.isBlank(headerField) ? ""
+    // The column is written into the SQL, so only a known column is accepted
+    return StringUtils.isBlank(headerField) || !SORTABLE_COLUMNS.contains(headerField) ? ""
         : "order by " + headerField + (asc ? " asc" : " desc");
   }
 
@@ -234,7 +240,7 @@ public class ValidationRepositoryPaginatedImpl implements ValidationRepositoryPa
   private String shortCodeFilter(String shortCode) {
     StringBuilder stringBuilder = new StringBuilder();
     if (shortCode != null) {
-      stringBuilder.append(" and shortCode like '%" + shortCode + "%' ");
+      stringBuilder.append(" and shortCode like '%" + shortCode.replace("'", "''") + "%' ");
     }
     return stringBuilder.toString();
   }

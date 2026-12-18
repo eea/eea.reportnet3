@@ -47,7 +47,8 @@ axios.interceptors.response.use(
         const { refreshToken } = tokens;
 
         return HTTPRequester.post({
-          url: getUrl(UserConfig.refreshToken, { refreshToken })
+          url: getUrl(UserConfig.refreshToken),
+          data: new URLSearchParams({ refreshToken })
         })
           .then(res => {
             const { accessToken, refreshToken } = res.data;

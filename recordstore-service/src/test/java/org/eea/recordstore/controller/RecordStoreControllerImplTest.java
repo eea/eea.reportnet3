@@ -64,6 +64,12 @@ public class RecordStoreControllerImplTest {
   @Mock
   private DataSetMetabaseControllerZuul dataSetMetabaseControllerZuul;
 
+  @Mock
+  private org.eea.kafka.utils.KafkaSenderUtils kafkaSenderUtils;
+
+  @Mock
+  private org.eea.interfaces.controller.dataset.DatasetSnapshotController.DataSetSnapshotControllerZuul dataSetSnapshotControllerZuul;
+
 
   /** The Constant TEST. */
   private static final String TEST = "test";
@@ -302,6 +308,58 @@ public class RecordStoreControllerImplTest {
   public void updateSnapshotDisabledTest() {
     recordStoreControllerImpl.updateSnapshotDisabled(1L);
     Mockito.verify(recordStoreService, times(1)).updateSnapshotDisabled(Mockito.anyLong());
+  }
+
+  @Test
+  public void downloadSnapshotFileOfDatasetTest() throws EEAException, IOException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("snapshots");
+    java.nio.file.Files.write(base.resolve("snapshot_10_table_DatasetValue.snap"), "data".getBytes());
+    org.springframework.test.util.ReflectionTestUtils.setField(recordStoreControllerImpl,
+        "pathSnapshot", base.toString());
+    org.eea.interfaces.vo.metabase.SnapshotVO snapshot = new org.eea.interfaces.vo.metabase.SnapshotVO();
+    snapshot.setDatasetId(1L);
+    Mockito.when(dataSetSnapshotControllerZuul.getById(10L)).thenReturn(snapshot);
+    org.springframework.mock.web.MockHttpServletResponse response =
+        new org.springframework.mock.web.MockHttpServletResponse();
+    recordStoreControllerImpl.downloadSnapshotFile(1L, 1L, "snapshot_10_table_DatasetValue.snap", response);
+    assertEquals("data", response.getContentAsString());
+  }
+
+  @Test
+  public void downloadSnapshotFileOfAnotherDatasetTest() throws IOException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("snapshots");
+    java.nio.file.Files.write(base.resolve("snapshot_20_table_DatasetValue.snap"), "data".getBytes());
+    org.springframework.test.util.ReflectionTestUtils.setField(recordStoreControllerImpl,
+        "pathSnapshot", base.toString());
+    org.eea.interfaces.vo.metabase.SnapshotVO snapshot = new org.eea.interfaces.vo.metabase.SnapshotVO();
+    snapshot.setDatasetId(2L);
+    Mockito.when(dataSetSnapshotControllerZuul.getById(20L)).thenReturn(snapshot);
+    org.springframework.mock.web.MockHttpServletResponse response =
+        new org.springframework.mock.web.MockHttpServletResponse();
+    try {
+      recordStoreControllerImpl.downloadSnapshotFile(1L, 1L, "snapshot_20_table_DatasetValue.snap", response);
+      Assert.fail("Expected the file not to be served");
+    } catch (EEAException e) {
+      assertEquals(EEAErrorMessage.FILE_NOT_FOUND, e.getMessage());
+      assertEquals("", response.getContentAsString());
+    }
+  }
+
+  @Test
+  public void downloadSnapshotFileNotOfASnapshotTest() throws IOException {
+    java.nio.file.Path base = java.nio.file.Files.createTempDirectory("snapshots");
+    java.nio.file.Files.write(base.resolve("clone_2_to_3_table_DatasetValue.snap"), "data".getBytes());
+    org.springframework.test.util.ReflectionTestUtils.setField(recordStoreControllerImpl,
+        "pathSnapshot", base.toString());
+    org.springframework.mock.web.MockHttpServletResponse response =
+        new org.springframework.mock.web.MockHttpServletResponse();
+    try {
+      recordStoreControllerImpl.downloadSnapshotFile(1L, 1L, "clone_2_to_3_table_DatasetValue.snap", response);
+      Assert.fail("Expected the file not to be served");
+    } catch (EEAException e) {
+      assertEquals(EEAErrorMessage.FILE_NOT_FOUND, e.getMessage());
+      assertEquals("", response.getContentAsString());
+    }
   }
 
 }

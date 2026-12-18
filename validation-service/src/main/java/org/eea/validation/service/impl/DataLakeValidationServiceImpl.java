@@ -128,7 +128,8 @@ public class DataLakeValidationServiceImpl implements DataLakeValidationService 
     private String shortCodeFilter(String shortCode) {
         StringBuilder stringBuilder = new StringBuilder();
         if (shortCode != null) {
-            stringBuilder.append(" and shortCode like '%" + shortCode + "%' ");
+            // The value is written inside SQL quotes, so double its quotes to keep it a plain text value
+            stringBuilder.append(" and shortCode like '%").append(shortCode.replace("'", "''")).append("%' ");
         }
         return stringBuilder.toString();
     }

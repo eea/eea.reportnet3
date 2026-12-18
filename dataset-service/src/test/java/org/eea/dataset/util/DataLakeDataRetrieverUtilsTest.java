@@ -12,6 +12,7 @@ import org.eea.dataset.persistence.schemas.repository.SchemasRepository;
 import org.eea.datalake.service.SpatialDataHandling;
 import org.eea.interfaces.vo.dataset.DataSetMetabaseVO;
 import org.eea.interfaces.vo.dataset.enums.DataType;
+import org.eea.interfaces.vo.dataset.enums.ErrorTypeEnum;
 import org.eea.interfaces.vo.dataset.schemas.FieldSchemaVO;
 import org.junit.Before;
 import org.junit.Test;
@@ -25,6 +26,7 @@ public class DataLakeDataRetrieverUtilsTest {
 
   private static final String INJECTION = "x' OR '1'='1";
   private static final String INJECTION_ESCAPED = "x'' OR ''1''=''1";
+  private static final String VALIDATION_TABLE = "VALIDATION_TABLE";
 
   @Mock
   private SchemasRepository schemasRepository;
@@ -49,16 +51,16 @@ public class DataLakeDataRetrieverUtilsTest {
   }
 
   @Test
-  public void buildFieldValueFilterQueryPlainValueUnchangedTest() {
+  public void buildFieldValueFilterQueryBuildsLikeConditionTest() {
     assertEquals(" where (\"name\" like '%abc%' OR \"code\" like '%abc%')", allFieldsQuery("abc"));
   }
 
   @Test
-  public void buildFieldValueFilterQueryAllFieldsEscapesQuoteTest() {
-    String sql = allFieldsQuery(INJECTION);
-    assertTrue(sql, sql.contains("\"name\" like '%" + INJECTION_ESCAPED + "%'"));
-    assertTrue(sql, sql.contains("\"code\" like '%" + INJECTION_ESCAPED + "%'"));
-    assertFalse(sql, sql.contains("'%x' OR"));
+  public void buildFieldValueFilterQueryInjectionStaysLiteralTest() {
+    // The injected condition stays text inside the like literal of every column
+    assertEquals(" where (\"name\" like '%x%'' OR 1=1 OR ''a'' like ''b%'"
+        + " OR \"code\" like '%x%'' OR 1=1 OR ''a'' like ''b%')",
+        allFieldsQuery("x%' OR 1=1 OR 'a' like 'b"));
   }
 
   @Test
@@ -67,11 +69,26 @@ public class DataLakeDataRetrieverUtilsTest {
     DataLakeDataRetrieverUtils.buildFieldValueFilterQuery("idName", INJECTION, fieldIdMap, query);
     assertEquals(" where (\"name\" = '" + INJECTION_ESCAPED + "')", query.toString());
   }
-
+  
   @Test
-  public void buildFieldValueFilterQueryApostropheValueTest() {
-    String sql = allFieldsQuery("O'Brien");
-    assertTrue(sql, sql.contains("like '%O''Brien%'"));
+  public void buildFieldValueFilterQueryDoublesQuoteTest() {
+    assertEquals(" where (\"name\" like '%O''Brien%' OR \"code\" like '%O''Brien%')",
+            allFieldsQuery("O'Brien"));
+  }
+  
+  @Test
+  public void buildFieldValueFilterQueryUnknownFieldSearchesAllFieldsTest() {
+    StringBuilder query = new StringBuilder();
+    DataLakeDataRetrieverUtils.buildFieldValueFilterQuery("idUnknown", "abc", fieldIdMap, query);
+    assertEquals(allFieldsQuery("abc"), query.toString());
+  }
+  
+  @Test
+  public void buildFieldValueFilterQueryFieldWithoutNameSearchesAllFieldsTest() {
+    fieldIdMap.put("idNoName", field(null, DataType.POINT));
+    StringBuilder query = new StringBuilder();
+    DataLakeDataRetrieverUtils.buildFieldValueFilterQuery("idNoName", "abc", fieldIdMap, query);
+    assertEquals(allFieldsQuery("abc"), query.toString());
   }
 
   @Test
@@ -105,6 +122,41 @@ public class DataLakeDataRetrieverUtilsTest {
         .toString();
     assertTrue(sql, sql.contains("\"code\" = 'a''b'"));
     assertFalse(sql, sql.contains("''''"));
+  }
+  
+  @Test
+  public void buildQcCodeFilterQueryBuildsInConditionTest() {
+    assertEquals(" WHERE (EXISTS (SELECT DISTINCT v.RECORD_ID FROM VALIDATION_TABLE v WHERE "
+                    + "t.RECORD_ID=v.RECORD_ID AND QC_CODE IN ('FIELD_001', 'FIELD_002')))",
+            qcCodesQuery("", null, "FIELD_001", "FIELD_002"));
+  }
+  
+  @Test
+  public void buildQcCodeFilterQueryJoinsFieldValueWithAndTest() {
+    assertEquals(" where (\"name\" like '%abc%' OR \"code\" like '%abc%') AND (EXISTS (SELECT DISTINCT "
+            + "v.RECORD_ID FROM VALIDATION_TABLE v WHERE t.RECORD_ID=v.RECORD_ID AND QC_CODE IN "
+            + "('FIELD_001')))", qcCodesQuery("abc", null, "FIELD_001"));
+  }
+  
+  @Test
+  public void buildQcCodeFilterQueryJoinsLevelErrorWithAndTest() {
+    assertEquals(" WHERE (EXISTS (SELECT DISTINCT v.RECORD_ID FROM VALIDATION_TABLE v WHERE "
+            + "t.RECORD_ID=v.RECORD_ID AND VALIDATION_LEVEL IN ('ERROR'))) AND (EXISTS (SELECT DISTINCT "
+            + "v.RECORD_ID FROM VALIDATION_TABLE v WHERE t.RECORD_ID=v.RECORD_ID AND QC_CODE IN "
+            + "('FIELD_001')))", qcCodesQuery("", new ErrorTypeEnum[]{ErrorTypeEnum.ERROR}, "FIELD_001"));
+  }
+  
+  @Test
+  public void buildQcCodeFilterQueryInjectionStaysLiteralTest() {
+    // The injected condition stays text inside the literal of its own qc code
+    assertEquals(" WHERE (EXISTS (SELECT DISTINCT v.RECORD_ID FROM VALIDATION_TABLE v WHERE "
+                    + "t.RECORD_ID=v.RECORD_ID AND QC_CODE IN ('FIELD_001', 'X''))) OR (1=1) OR (((''a''=''b')))",
+            qcCodesQuery("", null, "FIELD_001", "X'))) OR (1=1) OR ((('a'='b"));
+  }
+  
+  private String qcCodesQuery(String fieldValue, ErrorTypeEnum[] levelError, String... qcCodes) {
+    return DataLakeDataRetrieverUtils.buildFilteredQuery(dataset(), null, null, fieldValue,
+            fieldIdMap, levelError, qcCodes, VALIDATION_TABLE, false).toString();
   }
 
   private String allFieldsQuery(String value) {

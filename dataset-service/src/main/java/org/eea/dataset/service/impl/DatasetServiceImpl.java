@@ -3075,6 +3075,18 @@ public class DatasetServiceImpl implements DatasetService {
       file = new File(new File(exportDLPath, "dataset-" + datasetId), FilenameUtils.getName(fileName));
     }
 
+    // the file must stay inside the dataset folder, whatever the preparation code
+    try {
+      String datasetPath = new File(exportDLPath, "dataset-" + datasetId).getCanonicalPath();
+      if (!file.getCanonicalPath().startsWith(datasetPath + File.separator)) {
+        LOG.error("Rejected download of file {} outside the folder of datasetId {}", fileName,
+            datasetId);
+        throw new EEAException(EEAErrorMessage.FILE_NOT_FOUND);
+      }
+    } catch (IOException e) {
+      throw new EEAException(EEAErrorMessage.FILE_NOT_FOUND, e);
+    }
+
     LOG.info("File {} ", file);
     if (!file.exists()) {
       LOG.error(
