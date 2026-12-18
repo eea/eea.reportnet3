@@ -5,9 +5,11 @@ import org.eea.datalake.service.DremioHelperService;
 import org.eea.datalake.service.S3Helper;
 import org.eea.datalake.service.SpatialDataHandling;
 import org.eea.dataset.persistence.schemas.domain.DataSetSchema;
+import org.eea.dataset.persistence.schemas.domain.pkcatalogue.PkCatalogueSchema;
 import org.eea.dataset.persistence.schemas.repository.PkCatalogueRepository;
 import org.eea.dataset.persistence.schemas.repository.SchemasRepository;
 import org.eea.dataset.service.*;
+import org.eea.dataset.exception.ZipLimitExceededException;
 import org.eea.dataset.service.file.FileCommonUtils;
 import org.eea.dataset.service.model.ImportFileInDremioInfo;
 import org.eea.exception.EEAErrorMessage;
@@ -20,6 +22,8 @@ import org.eea.interfaces.controller.recordstore.ProcessController;
 import org.eea.interfaces.vo.dataflow.DataFlowVO;
 import org.eea.interfaces.vo.dataflow.DataProviderVO;
 import org.eea.interfaces.vo.dataset.DataSetMetabaseVO;
+import org.eea.interfaces.vo.dataset.enums.DataType;
+import org.eea.interfaces.vo.dataset.AttachmentDLVO;
 import org.eea.interfaces.vo.dataset.enums.DatasetTypeEnum;
 import org.eea.interfaces.vo.dataset.enums.DataType;
 import org.eea.interfaces.vo.dataset.schemas.FieldSchemaVO;
@@ -31,7 +35,10 @@ import org.eea.interfaces.vo.orchestrator.enums.JobInfoEnum;
 import org.eea.interfaces.vo.orchestrator.enums.JobStatusEnum;
 import org.eea.kafka.utils.KafkaSenderUtils;
 import org.eea.lock.redis.RedisLockService;
+import org.eea.dataset.mapper.HelperMultipartFileMapper;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 
 import org.mockito.ArgumentCaptor;
@@ -48,9 +55,32 @@ import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import org.eea.datalake.service.S3Service;
+import org.eea.datalake.service.model.S3PathResolver;
+import org.eea.exception.EEAException;
+import org.eea.exception.EEAIllegalArgumentException;
+import org.springframework.web.multipart.MultipartFile;
+import org.eea.interfaces.vo.dataset.schemas.DataSetSchemaVO;
+import org.eea.interfaces.vo.dataset.schemas.FieldSchemaVO;
+import org.eea.interfaces.vo.dataset.schemas.RecordSchemaVO;
+import org.eea.interfaces.vo.dataset.schemas.TableSchemaVO;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.lang.reflect.UndeclaredThrowableException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.regex.Pattern;
+
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import java.util.stream.Collectors;
 
 import static org.junit.Assert.*;
@@ -93,6 +123,9 @@ public class BigDataDatasetServiceImplTest {
 
     @Mock
     private File mockFile;
+
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
 
     @Test
@@ -566,6 +599,7 @@ public class BigDataDatasetServiceImplTest {
         assertFalse(bigDataDatasetService.isValidAttachmentEntry("wrongName/tableName/file.pdf", true)); //parent folder is not named attachments
     }
 
+
     @Test
     public void getGeometryAsGeoJsonValidFieldAndRecordTest() throws EEAException {
         String sql = geometrySql("geom", "abc");
@@ -786,5 +820,611 @@ public class BigDataDatasetServiceImplTest {
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         Mockito.verify(dremioJdbcTemplate).queryForObject(sql.capture(), eq(String.class));
         assertTrue(sql.getValue(), sql.getValue().endsWith("WHERE \"code\" = 'AT001' LIMIT 1"));
+    }
+
+    /** CWE-22 (VG-048): an upload name with directory parts is stored under its own name, inside the import folder. */
+    @Test
+    public void storeImportFilesCsvNameWithParentSegmentsStaysInImportFolderTest() throws Exception {
+        File importRoot = importRoot();
+
+        List<File> files = storeImportFiles(importRoot, "sub/../../evil.csv", null, "csv", csvUpload("sub/../../evil.csv"));
+
+        assertEquals(Collections.singletonList(new File(importRoot, "1/evil.csv")), files);
+        assertEquals("a,b", new String(Files.readAllBytes(files.get(0).toPath())));
+        assertFalse(new File(importRoot, "evil.csv").exists());
+    }
+
+    @Test
+    public void storeImportFilesCsvNameWithWindowsSeparatorsStaysInImportFolderTest() throws Exception {
+        File importRoot = importRoot();
+
+        List<File> files = storeImportFiles(importRoot, "..\\..\\evil.csv", null, "csv", csvUpload("..\\..\\evil.csv"));
+
+        assertEquals(Collections.singletonList(new File(importRoot, "1/evil.csv")), files);
+        assertFalse(new File(importRoot.getParentFile(), "evil.csv").exists());
+    }
+
+    @Test
+    public void storeImportFilesPlainCsvNameUnchangedTest() throws Exception {
+        File importRoot = importRoot();
+
+        List<File> files = storeImportFiles(importRoot, "data.csv", null, "csv", csvUpload("data.csv"));
+
+        assertEquals(Collections.singletonList(new File(importRoot, "1/data.csv")), files);
+        assertEquals("a,b", new String(Files.readAllBytes(files.get(0).toPath())));
+    }
+
+    /** The ZIP itself is stored first under the upload name: it must land inside the import folder too. */
+    @Test
+    public void storeImportFilesZipNameWithParentSegmentsStoresZipInImportFolderTest() throws Exception {
+        File importRoot = importRoot();
+        Mockito.when(datasetService.getMimetype("t.csv")).thenReturn("csv");
+        HelperMultipartFileMapper upload = new HelperMultipartFileMapper();
+        upload.setOriginalFilename("../../evil.zip");
+        upload.setInputStream(new ByteArrayInputStream(zipWithEntry("t.csv", "a,b")));
+        upload.setFileNull(false);
+
+        List<File> files = storeImportFiles(importRoot, "../../evil.zip", null, "zip", upload);
+
+        assertTrue(new File(importRoot, "1/evil.zip").exists());
+        assertFalse(new File(importRoot, "evil.zip").exists());
+        assertFalse(new File(importRoot.getParentFile(), "evil.zip").exists());
+        assertEquals(Collections.singletonList(new File(importRoot, "1/t.csv")), files);
+    }
+
+    @Test
+    public void storeImportFilesWithPreparationCodeStaysInPreparationFolderTest() throws Exception {
+        File importRoot = importRoot();
+        assertTrue(new File(importRoot, "1").mkdir());
+
+        List<File> files = storeImportFiles(importRoot, "../evil.csv", "sv-1", "csv", csvUpload("../evil.csv"));
+
+        assertEquals(Collections.singletonList(new File(importRoot, "1/sv-1/evil.csv")), files);
+        assertFalse(new File(importRoot, "1/evil.csv").exists());
+    }
+
+    /** VG-050: a ZIP that unzips over the limit fails and leaves no unzipped CSV on the import disk. */
+    @Test
+    public void storeImportFilesZipOverLimitDeletesUnzippedFilesTest() throws Exception {
+        File importRoot = importRoot();
+        ReflectionTestUtils.setField(bigDataDatasetService, "zipMaxTotalBytes", 1000L);
+        Mockito.when(datasetService.getMimetype("t1.csv")).thenReturn("csv");
+        Mockito.when(datasetService.getMimetype("t2.csv")).thenReturn("csv");
+        HelperMultipartFileMapper upload = new HelperMultipartFileMapper();
+        upload.setOriginalFilename("bomb.zip");
+        upload.setInputStream(new ByteArrayInputStream(zipWithEntries("t1.csv", 600, "t2.csv", 600)));
+        upload.setFileNull(false);
+
+        try {
+            storeImportFiles(importRoot, "bomb.zip", null, "zip", upload);
+            fail("ZIP limit not applied");
+        } catch (UndeclaredThrowableException e) {
+            assertTrue(e.getCause() instanceof ZipLimitExceededException);
+        }
+
+        assertFalse(new File(importRoot, "1/t1.csv").exists());
+        assertFalse(new File(importRoot, "1/t2.csv").exists());
+    }
+
+    /** VG-031: a valid preparation code gets its ETL folder under the dataset import folder. */
+    @Test
+    public void createEtlImportFolderWithPreparationCodeTest() throws Exception {
+        File importRoot = importRoot();
+
+        File etlImportFolder = bigDataDatasetService.createEtlImportFolder(1L, 5L, "sv-1");
+
+        assertEquals(new File(importRoot, "1/sv-1/etlImport_5").getCanonicalFile(), etlImportFolder);
+        assertTrue(etlImportFolder.isDirectory());
+    }
+
+    /** VG-031: a preparation code cannot move the ETL folder to another dataset or outside the import root. */
+    @Test
+    public void createEtlImportFolderRejectsPreparationCodeOutsideDatasetTest() throws Exception {
+        File importRoot = importRoot();
+
+        for (String code : Arrays.asList("../2", "../../outside", "..", ".", "a/b", "a\\b",
+            importRoot.getParentFile().getAbsolutePath())) {
+            try {
+                bigDataDatasetService.createEtlImportFolder(1L, 5L, code);
+                fail("Preparation code accepted: " + code);
+            } catch (IllegalArgumentException e) {
+                // expected
+            }
+        }
+
+        assertFalse(new File(importRoot, "2").exists());
+        assertFalse(new File(importRoot.getParentFile(), "outside").exists());
+        assertFalse(new File(importRoot, "etlImport_5").exists());
+        assertFalse(new File(importRoot, "1/etlImport_5").exists());
+    }
+
+    /** VG-031: the UI import resolves the same preparation folder and rejects the same codes. */
+    @Test
+    public void storeImportFilesRejectsPreparationCodeOutsideDatasetTest() throws Exception {
+        File importRoot = importRoot();
+        assertTrue(new File(importRoot, "1").mkdir());
+
+        try {
+            storeImportFiles(importRoot, "data.csv", "../2", "csv", csvUpload("data.csv"));
+            fail("Preparation code accepted");
+        } catch (IllegalArgumentException e) {
+            // expected
+        }
+
+        assertFalse(new File(importRoot, "2").exists());
+    }
+
+    /** A ZIP file with two entries of highly compressible content of the given sizes. */
+    private static byte[] zipWithEntries(String name1, int size1, String name2, int size2) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry(name1));
+            zip.write(new byte[size1]);
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry(name2));
+            zip.write(new byte[size2]);
+            zip.closeEntry();
+        }
+        return bytes.toByteArray();
+    }
+
+    /** A fresh import root (importPath) inside the test's temporary folder, so no write can leave the sandbox. */
+    private File importRoot() throws IOException {
+        File importRoot = temporaryFolder.newFolder("sandbox", "import");
+        ReflectionTestUtils.setField(bigDataDatasetService, "importPath", importRoot.getPath());
+        return importRoot;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<File> storeImportFiles(File importRoot, String fileName, String preparationCode, String mimeType,
+                                        HelperMultipartFileMapper upload) {
+        ImportFileInDremioInfo info = new ImportFileInDremioInfo(1L, 1L, 1L, 1L, null, fileName, false, ",", null, null,
+            preparationCode);
+        return (List<File>) ReflectionTestUtils.invokeMethod(bigDataDatasetService, "storeImportFiles", info, null,
+            mimeType, upload);
+    }
+
+    private static HelperMultipartFileMapper csvUpload(String originalFilename) {
+        HelperMultipartFileMapper upload = new HelperMultipartFileMapper();
+        upload.setOriginalFilename(originalFilename);
+        upload.setInputStream(new ByteArrayInputStream("a,b".getBytes(StandardCharsets.UTF_8)));
+        upload.setFileNull(false);
+        return upload;
+    }
+
+    /**
+     * A canonical UUID, the only shape a stored big-data record_id ever has.
+     */
+    private static final String VALID_RECORD_ID = "1ae19988-c9b9-4ec1-8cd3-8cc00ca0e25e";
+    
+    // ---------------------------------------------------------------------------------------------
+    // CWE-89 (recordId / attachment file name): a recordId must be a UUID before it is written into a
+    // Dremio statement, and the uploaded file name is written as a quote-escaped text value.
+    // ---------------------------------------------------------------------------------------------
+    /**
+     * The record-delete payload from the finding: as an id list it turns "in (...)" into OR ('1'='1).
+     */
+    private static final String INJECTED_RECORD_ID = "x') OR ('1'='1";
+    private static final String CASCADE_NAME_FIELD_ID = "5f0000000000000000000001";
+    private static final String CASCADE_KEY_FIELD_ID = "5f0000000000000000000002";
+    private static final String CASCADE_LINK_FIELD_ID = "5f0000000000000000000003";
+    private static final String CASCADE_SECOND_LINK_FIELD_ID = "5f0000000000000000000004";
+
+    private static byte[] zipWithEntry(String entryName, String content) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry(entryName));
+            zip.write(content.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return bytes.toByteArray();
+        
+    }
+    
+    @Test
+    public void deleteRecordInjectedRecordIdIsRejectedBeforeAnySqlTest() {
+        try {
+            bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, new TableSchemaVO(),
+                    new ArrayList<>(Collections.singletonList(INJECTED_RECORD_ID)), false);
+            fail("Expected the injected record id to be rejected");
+        } catch (Exception e) {
+            assertTrue(e.getClass().getName(), e instanceof EEAIllegalArgumentException);
+            assertEquals("record_id", e.getMessage());
+        }
+        Mockito.verifyNoInteractions(dremioHelperService, dremioJdbcTemplate);
+    }
+    
+    @Test
+    public void deleteRecordNullRecordIdIsRejectedTest() {
+        try {
+            bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, new TableSchemaVO(),
+                    new ArrayList<>(Collections.singletonList((String) null)), false);
+            fail("Expected the null record id to be rejected");
+        } catch (Exception e) {
+            assertTrue(e instanceof EEAIllegalArgumentException);
+            assertEquals("record_id", e.getMessage());
+        }
+        Mockito.verifyNoInteractions(dremioHelperService, dremioJdbcTemplate);
+    }
+    
+    @Test
+    public void updateFieldInjectedRecordIdIsRejectedBeforeAnySqlTest() {
+        try {
+            bigDataDatasetService.updateField(2L, 1L, 13L,
+                    new org.eea.interfaces.vo.dataset.FieldVO(), INJECTED_RECORD_ID, new TableSchemaVO(), false);
+            fail("Expected the injected record id to be rejected");
+        } catch (Exception e) {
+            assertTrue(e instanceof EEAIllegalArgumentException);
+            assertEquals("record_id", e.getMessage());
+        }
+        Mockito.verifyNoInteractions(dremioHelperService, dremioJdbcTemplate);
+    }
+    
+    @Test
+    public void updateRecordsInjectedRecordIdIsRejectedBeforeAnySqlTest() {
+        // a valid record first: it must not be updated either, so the whole batch is checked before any UPDATE
+        org.eea.interfaces.vo.dataset.RecordVO validRecord = new org.eea.interfaces.vo.dataset.RecordVO();
+        validRecord.setId(VALID_RECORD_ID);
+        org.eea.interfaces.vo.dataset.RecordVO injectedRecord = new org.eea.interfaces.vo.dataset.RecordVO();
+        injectedRecord.setId(INJECTED_RECORD_ID);
+        TableSchemaVO table = new TableSchemaVO();
+        table.setNameTableSchema("t");
+        try {
+            bigDataDatasetService.updateRecords(2L, 1L, 13L, null, table,
+                    new ArrayList<>(Arrays.asList(validRecord, injectedRecord)), false);
+            fail("Expected the injected record id to be rejected");
+        } catch (Exception e) {
+            assertTrue(e instanceof EEAIllegalArgumentException);
+            assertEquals("record_id", e.getMessage());
+        }
+        Mockito.verifyNoInteractions(dremioHelperService, dremioJdbcTemplate);
+    }
+    
+    @Test
+    public void getAttachmentDLInjectedRecordIdIsRejectedBeforeAnySqlTest() {
+        try {
+            bigDataDatasetService.getAttachmentDL(13L, null, 2L, 1L, "t", "attach", "f.txt", INJECTED_RECORD_ID, null);
+            fail("Expected the injected record id to be rejected");
+        } catch (Exception e) {
+            assertTrue(e instanceof EEAIllegalArgumentException);
+            assertEquals("record_id", e.getMessage());
+        }
+        Mockito.verifyNoInteractions(dremioHelperService, dremioJdbcTemplate);
+    }
+    
+    @Test
+    public void deleteAttachmentDLInjectedRecordIdIsRejectedBeforeAnySqlTest() {
+        try {
+            bigDataDatasetService.deleteAttachmentDL(13L, null, 2L, 1L, "t", "attach", "f.txt", INJECTED_RECORD_ID);
+            fail("Expected the injected record id to be rejected");
+        } catch (Exception e) {
+            assertTrue(e instanceof EEAIllegalArgumentException);
+            assertEquals("record_id", e.getMessage());
+        }
+        Mockito.verifyNoInteractions(dremioHelperService, dremioJdbcTemplate);
+    }
+    
+    @Test
+    public void updateAttachmentDLInjectedRecordIdIsRejectedBeforeAnySqlTest() {
+        try {
+            bigDataDatasetService.updateAttachmentDL(13L, null, 2L, 1L, "t", "attach", null, INJECTED_RECORD_ID, null);
+            fail("Expected the injected record id to be rejected");
+        } catch (Exception e) {
+            assertTrue(e instanceof EEAIllegalArgumentException);
+            assertEquals("record_id", e.getMessage());
+        }
+        Mockito.verifyNoInteractions(dremioHelperService, dremioJdbcTemplate);
+    }
+    
+    @Test
+    public void updateFieldsValidRecordIdBuildsWhereClauseTest() throws Exception {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(any(), Mockito.anyString()))
+                .thenReturn("\"rn3-dataset\".\"t\"");
+        Mockito.when(spatialDataHandling.geoJsonHeadersAreNotEmpty(any())).thenReturn(false);
+        Mockito.when(dremioHelperService.executeSqlStatement(Mockito.anyString())).thenReturn("pid");
+        org.eea.interfaces.vo.dataset.FieldVO field = new org.eea.interfaces.vo.dataset.FieldVO();
+        field.setName("col");
+        field.setValue("v");
+        
+        bigDataDatasetService.updateFields(2L, 1L, 13L,
+                new ArrayList<>(Collections.singletonList(field)), VALID_RECORD_ID, new TableSchemaVO(), false);
+        
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioHelperService).executeSqlStatement(sql.capture());
+        assertTrue(sql.getValue(), sql.getValue().endsWith("WHERE \"record_id\" = '" + VALID_RECORD_ID + "'"));
+    }
+    
+    @Test
+    public void updateRecordsValidRecordIdsUpdateEachRecordTest() throws Exception {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(any(), Mockito.anyString()))
+                .thenReturn("\"rn3-dataset\".\"t\"");
+        final String secondRecordId = VALID_RECORD_ID.toUpperCase();
+        List<org.eea.interfaces.vo.dataset.RecordVO> records = new ArrayList<>();
+        for (String id : Arrays.asList(VALID_RECORD_ID, secondRecordId)) {
+            org.eea.interfaces.vo.dataset.FieldVO field = new org.eea.interfaces.vo.dataset.FieldVO();
+            field.setName("col");
+            field.setValue("v");
+            org.eea.interfaces.vo.dataset.RecordVO record = new org.eea.interfaces.vo.dataset.RecordVO();
+            record.setId(id);
+            record.setFields(new ArrayList<>(Collections.singletonList(field)));
+            records.add(record);
+        }
+        TableSchemaVO table = new TableSchemaVO();
+        table.setNameTableSchema("t");
+        
+        bigDataDatasetService.updateRecords(2L, 1L, 13L, null, table, records, false);
+        
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioHelperService, Mockito.times(2)).executeSqlStatement(sql.capture());
+        assertTrue(sql.getAllValues().get(0).endsWith("WHERE \"record_id\" = '" + VALID_RECORD_ID + "'"));
+        assertTrue(sql.getAllValues().get(1).endsWith("WHERE \"record_id\" = '" + secondRecordId + "'"));
+    }
+    
+    @Test
+    public void deleteRecordValidRecordIdsBuildDeleteStatementTest() throws Exception {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(any(), Mockito.anyString()))
+                .thenReturn("\"rn3-dataset\".\"t\"");
+        Mockito.when(dremioJdbcTemplate.queryForObject(Mockito.anyString(), eq(Long.class))).thenReturn(3L);
+        final String secondRecordId = "0b7c4d4e-2f5a-4c1b-9d3e-5a6b7c8d9e0f";
+        RecordSchemaVO recordSchema = new RecordSchemaVO();
+        recordSchema.setFieldSchema(new ArrayList<>());
+        TableSchemaVO table = new TableSchemaVO();
+        table.setNameTableSchema("t");
+        table.setRecordSchema(recordSchema);
+        
+        bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, table,
+                new ArrayList<>(Arrays.asList(VALID_RECORD_ID, secondRecordId)), false);
+        
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioHelperService).executeSqlStatement(sql.capture());
+        assertTrue(sql.getValue(), sql.getValue().endsWith(
+                "WHERE record_id in ('" + VALID_RECORD_ID + "', '" + secondRecordId + "')"));
+    }
+    
+    @Test
+    public void deleteRecordCascadeWithoutReferencedKeyDeletesOnlyTheRecordTest() throws Exception {
+        stubCascadeTablePaths();
+        TableSchemaVO table = cascadeTable("Parent", cascadeField(CASCADE_NAME_FIELD_ID, "name", false));
+        
+        bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, table,
+                new ArrayList<>(Collections.singletonList(VALID_RECORD_ID)), true);
+        
+        Mockito.verify(dremioJdbcTemplate, Mockito.never()).queryForObject(Mockito.anyString(), eq(String.class));
+        Mockito.verifyNoInteractions(pkCatalogueRepository, datasetSchemaService);
+        assertOnlyParentRecordDeleted();
+    }
+    
+    @Test
+    public void deleteRecordCascadeKeyMissingFromCatalogueDeletesOnlyTheRecordTest() throws Exception {
+        stubCascadeTablePaths();
+        Mockito.when(dremioJdbcTemplate.queryForObject(Mockito.anyString(), eq(String.class))).thenReturn("K1");
+        
+        bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, cascadeParentTable(),
+                new ArrayList<>(Collections.singletonList(VALID_RECORD_ID)), true);
+        
+        Mockito.verify(pkCatalogueRepository).findByIdPk(new ObjectId(CASCADE_KEY_FIELD_ID));
+        Mockito.verifyNoInteractions(datasetSchemaService);
+        assertOnlyParentRecordDeleted();
+    }
+    
+    @Test
+    public void deleteRecordCascadeKeyNotReferencedDeletesOnlyTheRecordTest() throws Exception {
+        stubCascadeTablePaths();
+        Mockito.when(dremioJdbcTemplate.queryForObject(Mockito.anyString(), eq(String.class))).thenReturn("K1");
+        Mockito.when(pkCatalogueRepository.findByIdPk(new ObjectId(CASCADE_KEY_FIELD_ID)))
+                .thenReturn(new PkCatalogueSchema());
+        
+        bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, cascadeParentTable(),
+                new ArrayList<>(Collections.singletonList(VALID_RECORD_ID)), true);
+        
+        Mockito.verifyNoInteractions(datasetSchemaService);
+        assertOnlyParentRecordDeleted();
+    }
+    
+    @Test
+    public void deleteRecordCascadeKeyWithQuoteIsEscapedAndLinkedRecordDeletedTest() throws Exception {
+        stubCascadeTablePaths();
+        final String childRecordId = "0b7c4d4e-2f5a-4c1b-9d3e-5a6b7c8d9e0f";
+        TableSchemaVO parent = stubCascadeLinkedTables("O'Brien",
+                cascadeTable("Child", cascadeField(CASCADE_LINK_FIELD_ID, "parent_code", null)));
+        Mockito.when(s3HelperPrivate.checkFolderExist(any(), Mockito.anyString())).thenReturn(true);
+        Mockito.when(dremioHelperService.checkFolderPromoted(any(), eq("Child"))).thenReturn(true);
+        Mockito.when(dremioJdbcTemplate.queryForList(Mockito.anyString(), eq(String.class)))
+                .thenReturn(new ArrayList<>(Collections.singletonList(childRecordId)));
+        
+        bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, parent,
+                new ArrayList<>(Collections.singletonList(VALID_RECORD_ID)), true);
+        
+        assertEquals("SELECT record_id FROM \"Child\" WHERE parent_code = 'O''Brien'", captureLinkedLookup());
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioHelperService, Mockito.times(2)).executeSqlStatement(sql.capture());
+        assertEquals("DELETE FROM \"Child\"  WHERE record_id in ('" + childRecordId + "')", sql.getAllValues().get(0));
+        assertEquals("DELETE FROM \"Parent\"  WHERE record_id in ('" + VALID_RECORD_ID + "')", sql.getAllValues().get(1));
+    }
+    
+    @Test
+    public void deleteRecordCascadeInjectedKeyStaysOneTextValueTest() throws Exception {
+        stubCascadeTablePaths();
+        TableSchemaVO parent = stubCascadeLinkedTables("x' OR '1'='1",
+                cascadeTable("Child", cascadeField(CASCADE_LINK_FIELD_ID, "parent_code", null)));
+        Mockito.when(s3HelperPrivate.checkFolderExist(any(), Mockito.anyString())).thenReturn(true);
+        Mockito.when(dremioHelperService.checkFolderPromoted(any(), eq("Child"))).thenReturn(true);
+        Mockito.when(dremioJdbcTemplate.queryForList(Mockito.anyString(), eq(String.class))).thenReturn(new ArrayList<>());
+        
+        bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, parent,
+                new ArrayList<>(Collections.singletonList(VALID_RECORD_ID)), true);
+        
+        assertEquals("SELECT record_id FROM \"Child\" WHERE parent_code = 'x'' OR ''1''=''1'", captureLinkedLookup());
+        assertOnlyParentRecordDeleted();
+    }
+    
+    @Test
+    public void deleteRecordCascadeNullKeyKeepsNullLookupTest() throws Exception {
+        stubCascadeTablePaths();
+        TableSchemaVO parent = stubCascadeLinkedTables(null,
+                cascadeTable("Child", cascadeField(CASCADE_LINK_FIELD_ID, "parent_code", null)));
+        Mockito.when(s3HelperPrivate.checkFolderExist(any(), Mockito.anyString())).thenReturn(true);
+        Mockito.when(dremioHelperService.checkFolderPromoted(any(), eq("Child"))).thenReturn(true);
+        Mockito.when(dremioJdbcTemplate.queryForList(Mockito.anyString(), eq(String.class))).thenReturn(null);
+        
+        bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, parent,
+                new ArrayList<>(Collections.singletonList(VALID_RECORD_ID)), true);
+        
+        // as before the fix: a missing key is looked up as the text 'null', not as an empty value
+        assertEquals("SELECT record_id FROM \"Child\" WHERE parent_code = 'null'", captureLinkedLookup());
+        assertOnlyParentRecordDeleted();
+    }
+    
+    @Test
+    public void deleteRecordCascadeSkipsLinkedTablesNotInDremioTest() throws Exception {
+        stubCascadeTablePaths();
+        TableSchemaVO parent = stubCascadeLinkedTables("K1",
+                cascadeTable("ChildWithoutFolder", cascadeField(CASCADE_LINK_FIELD_ID, "parent_code", null)),
+                cascadeTable("ChildNotPromoted", cascadeField(CASCADE_SECOND_LINK_FIELD_ID, "parent_code", null)));
+        Mockito.when(s3HelperPrivate.checkFolderExist(any(), Mockito.anyString())).thenAnswer(invocation ->
+                "ChildNotPromoted".equals(invocation.<S3PathResolver>getArgument(0).getTableName()));
+        Mockito.when(dremioHelperService.checkFolderPromoted(any(), eq("ChildNotPromoted"))).thenReturn(false);
+        
+        bigDataDatasetService.deleteRecord(2L, 1L, 13L, null, parent,
+                new ArrayList<>(Collections.singletonList(VALID_RECORD_ID)), true);
+        
+        Mockito.verify(s3HelperPrivate, Mockito.times(2)).checkFolderExist(any(), Mockito.anyString());
+        Mockito.verify(dremioJdbcTemplate, Mockito.never()).queryForList(Mockito.anyString(), eq(String.class));
+        assertOnlyParentRecordDeleted();
+    }
+
+    @Test
+    public void getAttachmentDLValidRecordIdReadsItsS3FileTest() throws Exception {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3HelperPrivate", s3HelperPrivate);
+        Mockito.when(datasetMetabaseService.getDatasetType(13L)).thenReturn(DatasetTypeEnum.REPORTING);
+        Mockito.when(s3Service.getS3Path(any(S3PathResolver.class))).thenReturn("s3/path");
+        File stored = Files.createTempFile("attachment", ".txt").toFile();
+        stored.deleteOnExit();
+        Files.write(stored.toPath(), "x".getBytes());
+        Mockito.when(s3HelperPrivate.getFileFromS3(eq("s3/path"), eq("f.txt"), any(), any())).thenReturn(stored);
+        
+        AttachmentDLVO attachment = bigDataDatasetService.getAttachmentDL(13L, null, 2L, 1L, "t", "attach", "f.txt",
+                VALID_RECORD_ID, null);
+        
+        assertEquals("f.txt", attachment.getFileName());
+        ArgumentCaptor<S3PathResolver> resolver = ArgumentCaptor.forClass(S3PathResolver.class);
+        Mockito.verify(s3Service).getS3Path(resolver.capture());
+        assertEquals("attach_" + VALID_RECORD_ID + ".txt", resolver.getValue().getFilename());
+    }
+    
+    @Test
+    public void deleteAttachmentDLValidRecordIdClearsFieldAndFileTest() throws Exception {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(any(), Mockito.anyString()))
+                .thenReturn("\"rn3-dataset\".\"t\"");
+        
+        bigDataDatasetService.deleteAttachmentDL(13L, null, 2L, 1L, "t", "attach", "f.txt", VALID_RECORD_ID);
+        
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioHelperService).executeSqlStatement(sql.capture());
+        assertTrue(sql.getValue(), sql.getValue().endsWith("SET attach='' WHERE record_id='" + VALID_RECORD_ID + "'"));
+        ArgumentCaptor<S3PathResolver> resolver = ArgumentCaptor.forClass(S3PathResolver.class);
+        Mockito.verify(s3Service).getS3Path(resolver.capture());
+        assertEquals("attach_" + VALID_RECORD_ID + ".txt", resolver.getValue().getFilename());
+    }
+    
+    @Test
+    public void updateAttachmentDLFileNameQuoteIsEscapedTest() throws EEAException {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(any(), Mockito.anyString()))
+                .thenReturn("\"rn3-dataset\".\"t\"");
+        MultipartFile upload = Mockito.mock(MultipartFile.class);
+        Mockito.when(upload.getOriginalFilename()).thenReturn("a' , \"attach\"='b.txt");
+        // stop after the attachment-name UPDATE is built, before the file is written to disk
+        Mockito.when(dremioHelperService.executeSqlStatement(Mockito.anyString()))
+                .thenThrow(new RuntimeException("stop before file IO"));
+        
+        try {
+            bigDataDatasetService.updateAttachmentDL(13L, null, 2L, 1L, "t", "attach", upload, VALID_RECORD_ID, null);
+            fail("Expected the stubbed Dremio call to stop execution");
+        } catch (RuntimeException e) {
+            assertEquals("stop before file IO", e.getMessage());
+        }
+        
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioHelperService).executeSqlStatement(sql.capture());
+        assertTrue(sql.getValue(), sql.getValue().contains(
+                "SET attach='a'' , \"attach\"=''b.txt' WHERE record_id='" + VALID_RECORD_ID + "'"));
+    }
+    
+    private static TableSchemaVO cascadeParentTable() {
+        return cascadeTable("Parent", cascadeField(CASCADE_NAME_FIELD_ID, "name", false),
+                cascadeField(CASCADE_KEY_FIELD_ID, "code", true));
+    }
+    
+    private static TableSchemaVO cascadeTable(String name, FieldSchemaVO... fields) {
+        RecordSchemaVO recordSchema = new RecordSchemaVO();
+        recordSchema.setFieldSchema(new ArrayList<>(Arrays.asList(fields)));
+        TableSchemaVO table = new TableSchemaVO();
+        table.setNameTableSchema(name);
+        table.setRecordSchema(recordSchema);
+        return table;
+    }
+    
+    private static FieldSchemaVO cascadeField(String id, String name, Boolean pkReferenced) {
+        FieldSchemaVO field = new FieldSchemaVO();
+        field.setId(id);
+        field.setName(name);
+        field.setPkReferenced(pkReferenced);
+        return field;
+    }
+    
+    /**
+     * Table paths named after their table, and a table that keeps rows after the delete (no folder removal).
+     */
+    private void stubCascadeTablePaths() {
+        S3Service s3Service = Mockito.mock(S3Service.class);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3ServicePrivate", s3Service);
+        ReflectionTestUtils.setField(bigDataDatasetService, "s3HelperPrivate", s3HelperPrivate);
+        Mockito.when(s3Service.getTableAsFolderQueryPath(any(), Mockito.anyString())).thenAnswer(invocation ->
+                "\"" + invocation.<S3PathResolver>getArgument(0).getTableName() + "\"");
+        Mockito.when(dremioJdbcTemplate.queryForObject(Mockito.anyString(), eq(Long.class))).thenReturn(3L);
+    }
+    
+    /**
+     * Parent table whose key field (read as {@code keyValue}) is referenced by the first field of each linked table.
+     */
+    private TableSchemaVO stubCascadeLinkedTables(String keyValue, TableSchemaVO... linkedTables) throws EEAException {
+        TableSchemaVO parent = cascadeParentTable();
+        Mockito.when(dremioJdbcTemplate.queryForObject(
+                "SELECT code FROM \"Parent\" WHERE record_id = '" + VALID_RECORD_ID + "'", String.class)).thenReturn(keyValue);
+        PkCatalogueSchema catalogue = new PkCatalogueSchema();
+        catalogue.setReferenced(Arrays.stream(linkedTables)
+                .map(table -> new ObjectId(table.getRecordSchema().getFieldSchema().get(0).getId()))
+                .collect(Collectors.toList()));
+        Mockito.when(pkCatalogueRepository.findByIdPk(new ObjectId(CASCADE_KEY_FIELD_ID))).thenReturn(catalogue);
+        List<TableSchemaVO> tables = new ArrayList<>(Collections.singletonList(parent));
+        tables.addAll(Arrays.asList(linkedTables));
+        DataSetSchemaVO schema = new DataSetSchemaVO();
+        schema.setTableSchemas(tables);
+        Mockito.when(datasetSchemaService.getDataSchemaByDatasetId(false, 13L)).thenReturn(schema);
+        return parent;
+    }
+    
+    private String captureLinkedLookup() {
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioJdbcTemplate).queryForList(sql.capture(), eq(String.class));
+        return sql.getValue();
+    }
+    
+    private void assertOnlyParentRecordDeleted() {
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(dremioHelperService).executeSqlStatement(sql.capture());
+        assertEquals("DELETE FROM \"Parent\"  WHERE record_id in ('" + VALID_RECORD_ID + "')", sql.getValue());
     }
 }

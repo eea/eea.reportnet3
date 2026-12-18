@@ -1,6 +1,10 @@
 package org.eea.validation.service.impl;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 import java.util.ArrayList;
@@ -10,6 +14,9 @@ import java.util.List;
 import java.util.Map;
 import org.bson.Document;
 import org.bson.types.ObjectId;
+import org.eea.datalake.service.S3Service;
+import org.eea.datalake.service.model.S3PathResolver;
+import org.eea.s3configuration.types.S3Configuration;
 import org.eea.exception.EEAException;
 import org.eea.interfaces.controller.dataflow.DataFlowController.DataFlowControllerZuul;
 import org.eea.interfaces.controller.dataflow.RepresentativeController.RepresentativeControllerZuul;
@@ -19,9 +26,11 @@ import org.eea.interfaces.controller.dataset.DatasetSchemaController.DatasetSche
 import org.eea.interfaces.controller.dataset.EUDatasetController.EUDatasetControllerZuul;
 import org.eea.interfaces.controller.dataset.ReferenceDatasetController.ReferenceDatasetControllerZuul;
 import org.eea.interfaces.vo.dataflow.DataFlowVO;
+import org.eea.interfaces.vo.dataflow.PaginatedDataflowVO;
 import org.eea.interfaces.vo.dataset.DataCollectionVO;
 import org.eea.interfaces.vo.dataset.DataSetMetabaseVO;
 import org.eea.interfaces.vo.dataset.EUDatasetVO;
+import org.eea.interfaces.vo.dataset.ReferenceDatasetVO;
 import org.eea.interfaces.vo.dataset.enums.DataType;
 import org.eea.interfaces.vo.dataset.enums.DatasetTypeEnum;
 import org.eea.interfaces.vo.dataset.enums.EntityTypeEnum;
@@ -53,7 +62,6 @@ import org.eea.validation.persistence.schemas.rule.RulesSchema;
 import org.eea.validation.util.SQLCountryCompanyOrganizationCodeUtils;
 import org.eea.validation.util.model.QueryVO;
 import org.json.simple.JSONArray;
-import org.json.simple.parser.JSONParser;
 import org.json.simple.parser.ParseException;
 import org.junit.Before;
 import org.junit.Test;
@@ -126,6 +134,15 @@ public class SqlRulesServiceImplTest {
   @Mock
   private DataFlowControllerZuul dataFlowControllerZuul;
 
+  @Mock
+  private S3Service s3Service;
+
+  @Mock
+  private S3Configuration s3PrivateConfiguration;
+
+  @Mock
+  private S3Configuration s3PublicConfiguration;
+
   /** The sql rules service impl. */
   @InjectMocks
   private SqlRulesServiceImpl sqlRulesServiceImpl;
@@ -145,9 +162,6 @@ public class SqlRulesServiceImplTest {
   /** The schema. */
   private DataSetSchemaVO schema;
 
-  /** The json parser. */
-  private JSONParser jsonParser;
-
   /** The security context. */
   private SecurityContext securityContext;
 
@@ -155,6 +169,11 @@ public class SqlRulesServiceImplTest {
   private Authentication authentication;
 
   private DataFlowVO dataFlowVO;
+  
+  /**
+   * The message returned when a QC SQL references a dataset the user may not read.
+   */
+  private static final String NO_ACCESS = "User doesn't have access to one of the datasets";
 
   /**
    * Inits the mocks.
@@ -858,7 +877,7 @@ public class SqlRulesServiceImplTest {
     sqlRulesServiceImpl.runSqlRule(1L, sqlRule, false, null);
 
     Mockito.verify(datasetRepository, Mockito.times(1))
-        .validateQuery("explain " + sqlRule, 1L);
+        .validateQuery("explain select * from (" + sqlRule + "\n) as q", 1L);
 
     Mockito.verify(datasetRepository, Mockito.times(1))
         .runSqlRule(Mockito.eq(1L),Mockito.argThat(q -> q != null
@@ -869,7 +888,7 @@ public class SqlRulesServiceImplTest {
     sqlRulesServiceImpl.runSqlRule(1L, sqlRule, true, null);
 
     Mockito.verify(datasetRepository, Mockito.times(2))
-        .validateQuery("explain " + sqlRule, 1L);
+        .validateQuery("explain select * from (" + sqlRule + "\n) as q", 1L);
 
     Mockito.verify(datasetRepository, Mockito.times(2))
         .runSqlRule(Mockito.eq(1L),Mockito.argThat(q -> q != null && q.contains("OFFSET 0 LIMIT 10")));
@@ -936,6 +955,57 @@ public class SqlRulesServiceImplTest {
   }
 
   @Test
+  public void runSQLRuleDremioSourcePathsAreForbiddenTest() throws EEAException {
+    Mockito.when(s3PrivateConfiguration.getS3DefaultBucketName()).thenReturn("rn3-dataset");
+    Mockito.when(s3PrivateConfiguration.getS3IcebergBucketName()).thenReturn("rn3-dataset-iceberg");
+    Mockito.when(s3PublicConfiguration.getS3DefaultBucketName()).thenReturn("rn3-dataset-public");
+    DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
+    datasetMetabaseVO.setDataflowId(1L);
+    datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.DESIGN);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(datasetMetabaseVO);
+
+    List<String> forbiddenRules = Arrays.asList(
+        "SELECT * FROM \"rn3-dataset\".\"rn3-dataset\".\"df-0000002\".\"dp-0000000\".\"ds-0000002\".\"current\".\"t1\"",
+        "SELECT * FROM \"RN3-DATASET-ICEBERG\".\"rn3-dataset-iceberg\".\"df-0000002\".\"t1\"",
+        "SELECT * FROM `rn3-dataset-public`.`rn3-dataset-public`.t1",
+        "SELECT * FROM sys.jobs",
+        "SELECT * FROM \"sys\" . \"jobs\"",
+        "SELECT * FROM sys/**/.version",
+        "SELECT * FROM sys --x\n.version",
+        "SELECT * FROM INFORMATION_SCHEMA.\"TABLES\"",
+        "SELECT * FROM \"@user\".t1",
+        "SELECT * FROM U&\"rn3\\002ddataset\".t1");
+    for (String rule : forbiddenRules) {
+      try {
+        sqlRulesServiceImpl.runSqlRule(1L, rule, true, null);
+        fail("Rule should be forbidden: " + rule);
+      } catch (EEAForbiddenSQLCommandException e) {
+        // expected
+      }
+    }
+    Mockito.verifyNoInteractions(datasetRepository);
+  }
+
+  @Test
+  public void runSQLRuleDatasetReferenceIsAllowedWithBucketNamesSetTest() throws EEAException {
+    Mockito.when(s3PrivateConfiguration.getS3DefaultBucketName()).thenReturn("rn3-dataset");
+    Mockito.when(s3PrivateConfiguration.getS3IcebergBucketName()).thenReturn("rn3-dataset-iceberg");
+    DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
+    datasetMetabaseVO.setDataflowId(1L);
+    datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.EUDATASET);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(datasetMetabaseVO);
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(), Mockito.anyString(),
+        Mockito.any())).thenAnswer(inv -> inv.getArgument(1));
+
+    String rule = "select t.system_code, t.\"datasetName\" from dataset_1.table_value t";
+    sqlRulesServiceImpl.runSqlRule(1L, rule, true, null);
+
+    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain select * from (" + rule + "\n) as q", 1L);
+  }
+
+  @Test
   public void runSQLRuleWithAndParenthesesAreAllowedTest() throws EEAException {
     DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
     datasetMetabaseVO.setDataflowId(1L);
@@ -950,8 +1020,10 @@ public class SqlRulesServiceImplTest {
     sqlRulesServiceImpl.runSqlRule(1L, withRule, true, null);
     sqlRulesServiceImpl.runSqlRule(1L, parenthesesRule, true, null);
 
-    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + withRule, 1L);
-    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + parenthesesRule, 1L);
+    Mockito.verify(datasetRepository, Mockito.times(1))
+        .validateQuery("explain select * from (" + withRule + "\n) as q", 1L);
+    Mockito.verify(datasetRepository, Mockito.times(1))
+        .validateQuery("explain select * from (" + parenthesesRule + "\n) as q", 1L);
   }
 
   @Test
@@ -971,9 +1043,12 @@ public class SqlRulesServiceImplTest {
     sqlRulesServiceImpl.runSqlRule(1L, slashCommentRule, true, null);
     sqlRulesServiceImpl.runSqlRule(1L, blockCommentRule, true, null);
 
-    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + lineCommentRule, 1L);
-    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + slashCommentRule, 1L);
-    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + blockCommentRule, 1L);
+    Mockito.verify(datasetRepository, Mockito.times(1))
+        .validateQuery("explain select * from (" + lineCommentRule + "\n) as q", 1L);
+    Mockito.verify(datasetRepository, Mockito.times(1))
+        .validateQuery("explain select * from (" + slashCommentRule + "\n) as q", 1L);
+    Mockito.verify(datasetRepository, Mockito.times(1))
+        .validateQuery("explain select * from (" + blockCommentRule + "\n) as q", 1L);
   }
 
   @Test
@@ -989,7 +1064,8 @@ public class SqlRulesServiceImplTest {
     String longSpacesRule = " \n".repeat(5000) + "SELECT * from dataset_1.table_value";
     sqlRulesServiceImpl.runSqlRule(1L, longSpacesRule, true, null);
 
-    Mockito.verify(datasetRepository, Mockito.times(1)).validateQuery("explain " + longSpacesRule, 1L);
+    Mockito.verify(datasetRepository, Mockito.times(1))
+        .validateQuery("explain select * from (" + longSpacesRule + "\n) as q", 1L);
   }
 
   @Test(expected = EEAForbiddenSQLCommandException.class)
@@ -1052,4 +1128,458 @@ public class SqlRulesServiceImplTest {
       throw e;
     }
   }
+  
+  // ------------------------------------------------------------------------------------------------
+  // VG-026 (CWE-639): every dataset_<id> reference in a QC SQL must reach the cross-dataset
+  // authorization, whatever its letter case or position. PostgreSQL treats unquoted names
+  // case-insensitively, so DATASET_999.t reads the schema dataset_999.
+  // Datasets used below: 1 and 5 belong to the user's dataflow 1, 300 is a reference dataset
+  // (reference dataflow 3), 999 belongs to another dataflow (2).
+  // ------------------------------------------------------------------------------------------------
+  
+  /**
+   * Run SQL rule uppercase other dataflow reference test: the case from the report.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void runSQLRuleUppercaseOtherDataflowReferenceTest() throws EEAException {
+    mockCrossDatasetChecks();
+    assertRunSqlRuleRefused("SELECT * FROM DATASET_999.table_value", true);
+  }
+  
+  /**
+   * Run SQL rule mixed case other dataflow reference test.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void runSQLRuleMixedCaseOtherDataflowReferenceTest() throws EEAException {
+    mockCrossDatasetChecks();
+    assertRunSqlRuleRefused("SELECT * FROM Dataset_999.table_value", true);
+  }
+  
+  /**
+   * Run SQL rule uppercase other dataflow reference without internal fields test.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void runSQLRuleUppercaseOtherDataflowReferenceWithoutInternalFieldsTest()
+          throws EEAException {
+    mockCrossDatasetChecks();
+    assertRunSqlRuleRefused("SELECT * FROM DATASET_999.table_value", false);
+  }
+  
+  /**
+   * Run SQL rule other dataflow reference in a word with an allowed one test: the old parser read
+   * only the first id of each space-separated word.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void runSQLRuleOtherDataflowReferenceAfterAllowedOneTest() throws EEAException {
+    mockCrossDatasetChecks();
+    assertRunSqlRuleRefused(
+            "SELECT a.id FROM dataset_1.table_value a,DATASET_999.table_value b WHERE a.id=b.id", false);
+  }
+  
+  /**
+   * Run SQL rule other dataflow reference spellings test: every spelling PostgreSQL resolves to
+   * the schema dataset_999 is refused before anything runs.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void runSQLRuleOtherDataflowReferenceSpellingsTest() throws EEAException {
+    mockCrossDatasetChecks();
+    String[] refused = {"SELECT * FROM dataset_999.table_value",
+            "SELECT * FROM \"dataset_999\".table_value", "SELECT * FROM dataset_999 . table_value",
+            "SELECT * FROM\tDATASET_999.table_value", "SELECT * FROM\nDATASET_999.table_value",
+            "SELECT * FROM (SELECT * FROM DATASET_999.table_value) x",
+            "SELECT count(*) FROM(DATASET_999.table_value)",
+            "SELECT * FROM dataset_5.table_value t JOIN DaTaSeT_999.table_value u ON t.id = u.id",
+            "SELECT * FROM dataset_1.table_value WHERE id IN (SELECT id FROM DATASET_999.table_value)"};
+    for (String sql : refused) {
+      for (boolean showInternalFields : new boolean[]{true, false}) {
+        try {
+          sqlRulesServiceImpl.runSqlRule(datasetId, sql, showInternalFields, null);
+          fail("Cross-dataflow reference not refused: " + sql);
+        } catch (EEAException e) {
+          assertEquals(sql, NO_ACCESS, e.getMessage());
+        }
+      }
+    }
+    Mockito.verify(datasetRepository, never()).validateQuery(Mockito.anyString(), Mockito.anyLong());
+    Mockito.verify(datasetRepository, never()).runSqlRule(Mockito.anyLong(), Mockito.anyString());
+  }
+  
+  /**
+   * Run SQL rule uppercase same dataflow reference test: a reference the user may read still runs.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void runSQLRuleUppercaseSameDataflowReferenceTest() throws EEAException {
+    mockCrossDatasetChecks();
+    mockRunSqlRuleExecution();
+    String sql = "SELECT * FROM DATASET_5.table_value";
+    
+    sqlRulesServiceImpl.runSqlRule(datasetId, sql, true, null);
+    
+    Mockito.verify(datasetMetabaseController, times(1)).findDatasetMetabaseById(5L);
+    Mockito.verify(datasetRepository, times(1)).runSqlRule(datasetId,
+            "SELECT * FROM (" + sql + ") as userSelect OFFSET 0 LIMIT 10");
+  }
+  
+  /**
+   * Run SQL rule uppercase reference dataflow reference test: reference datasets stay readable.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void runSQLRuleUppercaseReferenceDataflowReferenceTest() throws EEAException {
+    mockCrossDatasetChecks();
+    mockRunSqlRuleExecution();
+    String sql = "SELECT * FROM dataset_1.table_value a JOIN DATASET_300.table_value r ON a.id=r.id";
+    
+    sqlRulesServiceImpl.runSqlRule(datasetId, sql, true, null);
+    
+    Mockito.verify(datasetRepository, times(1)).runSqlRule(datasetId,
+            "SELECT * FROM (" + sql + ") as userSelect OFFSET 0 LIMIT 10");
+  }
+  
+  /**
+   * Run SQL rule name containing dataset text test: an alias such as my_dataset_count is not a
+   * dataset reference (the old parser failed on it with "SQL sentence has wrong format").
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void runSQLRuleNameContainingDatasetTextTest() throws EEAException {
+    mockRunSqlRuleExecution();
+    String sql = "SELECT count(*) AS my_dataset_count, 'dataset_x' AS label FROM table_value";
+    
+    sqlRulesServiceImpl.runSqlRule(datasetId, sql, true, null);
+    
+    Mockito.verify(datasetMetabaseController, never()).findDatasetMetabaseById(Mockito.longThat(
+            id -> !id.equals(datasetId)));
+    Mockito.verify(datasetRepository, times(1)).runSqlRule(datasetId,
+            "SELECT * FROM (" + sql + ") as userSelect OFFSET 0 LIMIT 10");
+  }
+  
+  /**
+   * Evaluate SQL rule uppercase other dataflow reference test: the cost (EXPLAIN) is not computed.
+   *
+   * @throws EEAException   the EEA exception
+   * @throws ParseException the parse exception
+   */
+  @Test
+  public void evaluateSQLRuleUppercaseOtherDataflowReferenceTest()
+          throws EEAException, ParseException {
+    mockCrossDatasetChecks();
+    try {
+      sqlRulesServiceImpl.evaluateSqlRule(datasetId, "SELECT * FROM DATASET_999.table_value");
+      fail("Cross-dataflow reference not refused");
+    } catch (EEAException e) {
+      assertEquals(NO_ACCESS, e.getMessage());
+    }
+    Mockito.verify(datasetRepository, never()).validateQuery(Mockito.anyString(), Mockito.anyLong());
+    Mockito.verify(datasetRepository, never()).evaluateSqlRule(Mockito.anyLong(),
+            Mockito.anyString());
+  }
+  
+  /**
+   * Evaluate SQL rule uppercase same dataflow reference test.
+   *
+   * @throws EEAException   the EEA exception
+   * @throws ParseException the parse exception
+   */
+  @Test
+  public void evaluateSQLRuleUppercaseSameDataflowReferenceTest()
+          throws EEAException, ParseException {
+    mockCrossDatasetChecks();
+    String sql = "SELECT * FROM DATASET_5.table_value";
+    Mockito.when(dataFlowControllerZuul.getMetabaseById(1L)).thenReturn(dataFlowVO);
+    Mockito.when(datasetRepository.evaluateSqlRule(datasetId, "EXPLAIN (FORMAT JSON) " + sql))
+            .thenReturn("[{\"Plan\":{\"Total Cost\":12.5}}]");
+    
+    assertEquals(Double.valueOf(12.5), sqlRulesServiceImpl.evaluateSqlRule(datasetId, sql));
+  }
+  
+  /**
+   * Validate SQL rule uppercase other dataflow reference test: the rule is saved disabled, with the
+   * datasets it may not read in its error.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void validateSQLRuleUppercaseOtherDataflowReferenceTest() throws EEAException {
+    mockCrossDatasetChecks();
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("name");
+    Mockito.when(dataFlowControllerZuul.getMetabaseById(1L)).thenReturn(dataFlowVO);
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(),
+            Mockito.anyString())).thenAnswer(inv -> inv.getArgument(1));
+    rule.setRuleId(new ObjectId());
+    rule.setEnabled(true);
+    rule.setSqlSentence("SELECT * FROM DATASET_999.table_value");
+    
+    sqlRulesServiceImpl.validateSQLRule(datasetId, datasetSchemaId, rule);
+    
+    assertFalse(rule.isEnabled());
+    assertFalse(rule.getVerified());
+    assertEquals("Datasets [999] not from this dataflow", rule.getSqlError());
+    Mockito.verify(datasetRepository, never()).validateQuery(Mockito.anyString(), Mockito.anyLong());
+    Mockito.verify(kafkaSenderUtils, times(1)).releaseNotificableKafkaEvent(
+            Mockito.eq(EventType.INVALIDATED_QC_RULE_EVENT), Mockito.any(), Mockito.any());
+  }
+  
+  /**
+   * Validate SQL rule uppercase same dataflow reference test: the rule is saved verified.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void validateSQLRuleUppercaseSameDataflowReferenceTest() throws EEAException {
+    mockCrossDatasetChecks();
+    String sql = "SELECT * FROM DATASET_5.table_value";
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("name");
+    Mockito.when(dataFlowControllerZuul.getMetabaseById(1L)).thenReturn(dataFlowVO);
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(),
+            Mockito.anyString())).thenAnswer(inv -> inv.getArgument(1));
+    Mockito.when(datasetRepository.evaluateSqlRule(datasetId, "EXPLAIN (FORMAT JSON) " + sql))
+            .thenReturn("[{\"Plan\":{\"Total Cost\":3.0}}]");
+    rule.setRuleId(new ObjectId());
+    rule.setEnabled(true);
+    rule.setSqlSentence(sql);
+    
+    sqlRulesServiceImpl.validateSQLRule(datasetId, datasetSchemaId, rule);
+    
+    assertTrue(rule.isEnabled());
+    assertTrue(rule.getVerified());
+    assertEquals(Double.valueOf(3.0), rule.getSqlCost());
+    // trial EXPLAIN in validateRule, then again in evaluateSqlRule for the cost
+    Mockito.verify(datasetRepository, times(2))
+            .validateQuery("explain select * from (" + sql + "\n) as q", datasetId);
+    Mockito.verify(kafkaSenderUtils, times(1)).releaseNotificableKafkaEvent(
+            Mockito.eq(EventType.VALIDATED_QC_RULE_EVENT), Mockito.any(), Mockito.any());
+  }
+  
+  /**
+   * Run SQL rule dataset id too long test: an id that is no valid number is refused, never run.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void runSQLRuleDatasetIdTooLongTest() throws EEAException {
+    mockCrossDatasetChecks();
+    try {
+      sqlRulesServiceImpl.runSqlRule(datasetId, "SELECT * FROM DATASET_99999999999999999999.t",
+              true, null);
+      fail("Invalid dataset id not refused");
+    } catch (NumberFormatException e) {
+      assertEquals("Wrong id for dataset in SQL Rule execution", e.getMessage());
+    }
+    Mockito.verify(datasetRepository, never()).runSqlRule(Mockito.anyLong(), Mockito.anyString());
+  }
+  
+  /**
+   * Evaluate SQL rule dataset id too long test.
+   *
+   * @throws EEAException   the EEA exception
+   * @throws ParseException the parse exception
+   */
+  @Test
+  public void evaluateSQLRuleDatasetIdTooLongTest() throws EEAException, ParseException {
+    mockCrossDatasetChecks();
+    try {
+      sqlRulesServiceImpl.evaluateSqlRule(datasetId, "SELECT * FROM DATASET_99999999999999999999.t");
+      fail("Invalid dataset id not refused");
+    } catch (EEAInvalidSQLException e) {
+      assertEquals("Wrong id for dataset in SQL Rule execution", e.getMessage());
+    }
+    Mockito.verify(datasetRepository, never()).evaluateSqlRule(Mockito.anyLong(),
+            Mockito.anyString());
+  }
+  
+  /**
+   * Validate SQL rule dataset id too long test: the rule is saved disabled.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void validateSQLRuleDatasetIdTooLongTest() throws EEAException {
+    mockCrossDatasetChecks();
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("name");
+    Mockito.when(dataFlowControllerZuul.getMetabaseById(1L)).thenReturn(dataFlowVO);
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(),
+            Mockito.anyString())).thenAnswer(inv -> inv.getArgument(1));
+    rule.setRuleId(new ObjectId());
+    rule.setEnabled(true);
+    rule.setSqlSentence("SELECT * FROM DATASET_99999999999999999999.t");
+    
+    sqlRulesServiceImpl.validateSQLRule(datasetId, datasetSchemaId, rule);
+    
+    assertFalse(rule.isEnabled());
+    assertEquals("Syntax not allowed", rule.getSqlError());
+    Mockito.verify(datasetRepository, never()).validateQuery(Mockito.anyString(), Mockito.anyLong());
+  }
+  
+  /**
+   * Validate SQL rule quoted and spaced reference test: references written as a quoted name or
+   * with a space before the dot, which Run SQL accepts, are also saved verified.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void validateSQLRuleQuotedAndSpacedReferenceTest() throws EEAException {
+    mockCrossDatasetChecks();
+    String sql = "SELECT * FROM \"dataset_5\".\"table_value\" t JOIN dataset_5 .table_value u "
+            + "ON t.id = u.id";
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("name");
+    Mockito.when(dataFlowControllerZuul.getMetabaseById(1L)).thenReturn(dataFlowVO);
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(),
+            Mockito.anyString())).thenAnswer(inv -> inv.getArgument(1));
+    Mockito.when(datasetRepository.evaluateSqlRule(datasetId, "EXPLAIN (FORMAT JSON) " + sql))
+            .thenReturn("[{\"Plan\":{\"Total Cost\":4.0}}]");
+    rule.setRuleId(new ObjectId());
+    rule.setEnabled(true);
+    rule.setSqlSentence(sql);
+    
+    sqlRulesServiceImpl.validateSQLRule(datasetId, datasetSchemaId, rule);
+    
+    assertTrue(rule.isEnabled());
+    assertTrue(rule.getVerified());
+    assertEquals(Double.valueOf(4.0), rule.getSqlCost());
+    Mockito.verify(datasetMetabaseController, Mockito.atLeastOnce()).findDatasetSchemaIdById(5L);
+    Mockito.verify(kafkaSenderUtils, times(1)).releaseNotificableKafkaEvent(
+            Mockito.eq(EventType.VALIDATED_QC_RULE_EVENT), Mockito.any(), Mockito.any());
+  }
+  
+  /**
+   * Validate SQL rule dataset text not reference test: "dataset_" inside an alias, a field name or
+   * a LIKE pattern is no dataset reference, so the rule is saved verified.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void validateSQLRuleDatasetTextNotReferenceTest() throws EEAException {
+    mockCrossDatasetChecks();
+    String sql = "SELECT count(*) AS my_dataset_count FROM table_value "
+            + "WHERE dataset_code LIKE '%dataset_%'";
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("name");
+    Mockito.when(dataFlowControllerZuul.getMetabaseById(1L)).thenReturn(dataFlowVO);
+    Mockito.when(datasetRepository.evaluateSqlRule(datasetId, "EXPLAIN (FORMAT JSON) " + sql))
+            .thenReturn("[{\"Plan\":{\"Total Cost\":2.0}}]");
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(),
+            Mockito.anyString())).thenAnswer(inv -> inv.getArgument(1));
+    rule.setRuleId(new ObjectId());
+    rule.setEnabled(true);
+    rule.setSqlSentence(sql);
+    
+    sqlRulesServiceImpl.validateSQLRule(datasetId, datasetSchemaId, rule);
+    
+    assertTrue(rule.isEnabled());
+    assertTrue(rule.getVerified());
+    assertEquals(Double.valueOf(2.0), rule.getSqlCost());
+    Mockito.verify(datasetMetabaseController, never()).findDatasetSchemaIdById(Mockito.anyLong());
+    Mockito.verify(datasetRepository, times(2))
+            .validateQuery("explain select * from (" + sql + "\n) as q", datasetId);
+  }
+  
+  /**
+   * Validate SQL rule lowercase dataset id too long test: a lowercase reference whose id is no
+   * valid number stops the processing of the query before any check, so the rule is saved
+   * disabled.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test
+  public void validateSQLRuleLowercaseDatasetIdTooLongTest() throws EEAException {
+    mockCrossDatasetChecks();
+    Mockito.when(securityContext.getAuthentication()).thenReturn(authentication);
+    Mockito.when(authentication.getName()).thenReturn("name");
+    rule.setRuleId(new ObjectId());
+    rule.setEnabled(true);
+    rule.setSqlSentence("SELECT * FROM dataset_99999999999999999999.table_value");
+    
+    sqlRulesServiceImpl.validateSQLRule(datasetId, datasetSchemaId, rule);
+    
+    assertFalse(rule.isEnabled());
+    assertFalse(rule.getVerified());
+    assertEquals("Syntax not allowed", rule.getSqlError());
+    Mockito.verify(datasetMetabaseController, never()).findDatasetSchemaIdById(Mockito.anyLong());
+    Mockito.verify(datasetRepository, never()).validateQuery(Mockito.anyString(), Mockito.anyLong());
+    Mockito.verify(kafkaSenderUtils, times(1)).releaseNotificableKafkaEvent(
+            Mockito.eq(EventType.INVALIDATED_QC_RULE_EVENT), Mockito.any(), Mockito.any());
+  }
+  
+  /**
+   * Asserts that runSqlRule refuses the SQL with the no-access message and runs nothing.
+   *
+   * @param sql                the QC SQL
+   * @param showInternalFields the show internal fields
+   * @throws EEAException the EEA exception
+   */
+  private void assertRunSqlRuleRefused(String sql, boolean showInternalFields)
+          throws EEAException {
+    try {
+      sqlRulesServiceImpl.runSqlRule(datasetId, sql, showInternalFields, null);
+      fail("Cross-dataflow reference not refused: " + sql);
+    } catch (EEAException e) {
+      assertEquals(NO_ACCESS, e.getMessage());
+    }
+    Mockito.verify(datasetRepository, never()).validateQuery(Mockito.anyString(), Mockito.anyLong());
+    Mockito.verify(datasetRepository, never()).runSqlRule(Mockito.anyLong(), Mockito.anyString());
+  }
+  
+  /**
+   * Mocks the metabase for the cross-dataset checks: datasets 1 and 5 (the user's DESIGN dataset
+   * 1 among them) belong to dataflow 1, dataset 300 to reference dataflow 3 and dataset 999 to
+   * dataflow 2.
+   */
+  private void mockCrossDatasetChecks() {
+    Mockito.lenient().when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+            .thenAnswer(invocation -> {
+              Long id = invocation.getArgument(0);
+              DataSetMetabaseVO dataset = new DataSetMetabaseVO();
+              dataset.setId(id);
+              dataset.setDatasetTypeEnum(DatasetTypeEnum.DESIGN);
+              dataset.setDataflowId(id == 999L ? 2L : id == 300L ? 3L : 1L);
+              return dataset;
+            });
+    DataFlowVO referenceDataflow = new DataFlowVO();
+    referenceDataflow.setId(3L);
+    PaginatedDataflowVO referenceDataflows = new PaginatedDataflowVO();
+    referenceDataflows.setDataflows(List.of(referenceDataflow));
+    Mockito.lenient().when(dataFlowControllerZuul.findReferenceDataflows(Mockito.any(),
+                    Mockito.any(), Mockito.anyBoolean(), Mockito.any(), Mockito.any()))
+            .thenReturn(referenceDataflows);
+    ReferenceDatasetVO referenceDataset = new ReferenceDatasetVO();
+    referenceDataset.setId(300L);
+    Mockito.lenient().when(referenceDatasetController.findReferenceDatasetByDataflowId(3L))
+            .thenReturn(List.of(referenceDataset));
+  }
+  
+  /**
+   * Mocks what runSqlRule needs to reach the execution of an allowed SQL.
+   */
+  private void mockRunSqlRuleExecution() {
+    Mockito.lenient().when(datasetMetabaseController.findDatasetMetabaseById(datasetId))
+            .thenAnswer(invocation -> {
+              DataSetMetabaseVO dataset = new DataSetMetabaseVO();
+              dataset.setId(datasetId);
+              dataset.setDatasetTypeEnum(DatasetTypeEnum.DESIGN);
+              dataset.setDataflowId(1L);
+              return dataset;
+            });
+    Mockito.when(sqlCountryCompanyOrganizationCodeUtils.replaceCodesIfNeeded(Mockito.anyLong(),
+            Mockito.anyString(), Mockito.any())).thenAnswer(inv -> inv.getArgument(1));
+  }
+
 }

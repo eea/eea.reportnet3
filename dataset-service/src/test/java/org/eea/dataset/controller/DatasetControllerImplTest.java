@@ -26,6 +26,7 @@ import org.eea.dataset.service.impl.BigDataDatasetServiceImpl;
 import org.eea.dataset.service.impl.DatasetServiceImpl;
 import org.eea.exception.EEAErrorMessage;
 import org.eea.exception.EEAException;
+import org.eea.exception.EEAIllegalArgumentException;
 import org.eea.interfaces.controller.communication.NotificationController.NotificationControllerZuul;
 import org.eea.interfaces.controller.dataflow.DataFlowController.DataFlowControllerZuul;
 import org.eea.interfaces.controller.dataset.DatasetMetabaseController.DataSetMetabaseControllerZuul;
@@ -64,6 +65,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -482,6 +484,7 @@ public class DatasetControllerImplTest {
    */
   @Test
   public void testImportBigFileData() throws Exception {
+    Mockito.when(datasetService.getDataProviderIdById(1L)).thenReturn(1L);
     DataFlowVO mockDataflow = new DataFlowVO();
     mockDataflow.setBigData(false);
     Mockito.when(dataFlowControllerZuul.getMetabaseById(anyLong())).thenReturn(mockDataflow);
@@ -503,6 +506,7 @@ public class DatasetControllerImplTest {
    */
   @Test(expected = ResponseStatusException.class)
   public void testImportBigFileDataEEAException() throws Exception {
+    Mockito.when(datasetService.getDataProviderIdById(1L)).thenReturn(1L);
     DataFlowVO mockDataflow = new DataFlowVO();
     mockDataflow.setBigData(false);
       Mockito.when(dataFlowControllerZuul.getMetabaseById(anyLong())).thenReturn(mockDataflow);
@@ -806,6 +810,16 @@ public class DatasetControllerImplTest {
         classUnderTest.getFieldValuesReferenced(1L, "", "", "", "", null));
   }
 
+  @Test
+  public void getFieldValuesReferencedRequiresRoleOnDatasetTest() throws NoSuchMethodException {
+    PreAuthorize preAuthorize = DatasetControllerImpl.class
+        .getMethod("getFieldValuesReferenced", Long.class, String.class, String.class,
+            String.class, String.class, Integer.class)
+        .getAnnotation(PreAuthorize.class);
+    assertNotNull(preAuthorize);
+    Assert.assertTrue(preAuthorize.value().startsWith("secondLevelAuthorize(#datasetIdOrigin,"));
+  }
+
   /**
    * Gets the referenced dataset id.
    *
@@ -892,6 +906,7 @@ public class DatasetControllerImplTest {
     Mockito.when(jobControllerZuul.addEtlImportJob(Mockito.anyLong(), Mockito.anyLong(), Mockito.anyLong(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(1L);
     Mockito.when(datasetService.getDataFlowIdById(Mockito.any())).thenReturn(1L);
     Mockito.when(datasetService.isDatasetReportable(Mockito.any())).thenReturn(Boolean.TRUE);
+    Mockito.when(datasetService.getDataProviderIdById(Mockito.any())).thenReturn(1L);
     classUnderTest.etlImportDataset(1L, new ETLDatasetVO(), 1L, 1L, false);
     Mockito.verify(fileTreatmentHelper, times(1)).etlImportDataset(Mockito.any(), Mockito.any(),
         Mockito.any(), Mockito.any(), Mockito.any());
@@ -908,6 +923,7 @@ public class DatasetControllerImplTest {
     Mockito.when(jobControllerZuul.addEtlImportJob(Mockito.anyLong(), Mockito.anyLong(), Mockito.anyLong(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(1L);
     Mockito.when(datasetService.getDataFlowIdById(Mockito.any())).thenReturn(1L);
     Mockito.when(datasetService.isDatasetReportable(Mockito.any())).thenReturn(Boolean.TRUE);
+    Mockito.when(datasetService.getDataProviderIdById(Mockito.any())).thenReturn(1L);
     classUnderTest.etlImportDatasetLegacy(1L, new ETLDatasetVO(), 1L, 1L, false);
     Mockito.verify(fileTreatmentHelper, times(1)).etlImportDataset(Mockito.any(), Mockito.any(),
         Mockito.any(), Mockito.any(), Mockito.any());
@@ -941,6 +957,7 @@ public class DatasetControllerImplTest {
     Mockito.doNothing().when(jobControllerZuul).updateJobStatus(Mockito.any(), Mockito.any());
     Mockito.when(datasetService.getDataFlowIdById(Mockito.any())).thenReturn(1L);
     Mockito.when(datasetService.isDatasetReportable(Mockito.any())).thenReturn(Boolean.TRUE);
+    Mockito.when(datasetService.getDataProviderIdById(Mockito.any())).thenReturn(1L);
     doThrow(new EEAException()).when(fileTreatmentHelper).etlImportDataset(Mockito.any(),
         Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     try {
@@ -967,6 +984,73 @@ public class DatasetControllerImplTest {
       assertEquals(String.format(EEAErrorMessage.DATASET_NOT_REPORTABLE, 1L), e.getReason());
       throw e;
     }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void etlImportDatasetOtherProviderTest() throws EEAException {
+    Mockito.when(datasetService.getDataFlowIdById(Mockito.any())).thenReturn(1L);
+    Mockito.when(datasetService.isDatasetReportable(Mockito.any())).thenReturn(Boolean.TRUE);
+    Mockito.when(datasetService.getDataProviderIdById(1L)).thenReturn(2L);
+    try {
+      classUnderTest.etlImportDataset(1L, new ETLDatasetVO(), 1L, 1L, false);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+      Mockito.verify(jobControllerZuul, Mockito.never()).addEtlImportJob(Mockito.any(), Mockito.any(),
+          Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+          Mockito.any());
+      Mockito.verify(fileTreatmentHelper, Mockito.never()).etlImportDataset(Mockito.any(),
+          Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void importBigFileDataOtherProviderTest() throws Exception {
+    Mockito.when(datasetService.getDataProviderIdById(1L)).thenReturn(2L);
+    MultipartFile multipartFile =
+        new MockMultipartFile("multipartFile", "multipartFile".getBytes());
+    try {
+      classUnderTest.importBigFileData(1L, 2L, 1L, "tableSchemaId", multipartFile, true, 1L,
+          "delimiter", null, null, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+      Mockito.verify(jobControllerZuul, Mockito.never()).checkEligibilityOfJob(anyString(),
+          anyBoolean(), anyLong(), anyLong(), anyList(), any());
+      Mockito.verify(fileTreatmentHelper, Mockito.never()).importFileData(Mockito.anyLong(),
+          Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean(), Mockito.any(),
+          Mockito.any(), Mockito.any());
+      Mockito.verifyZeroInteractions(bigDataDatasetService);
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void generateImportPresignedUrlOtherProviderTest() {
+    Mockito.when(datasetService.getDataProviderIdById(1L)).thenReturn(2L);
+    try {
+      classUnderTest.generateImportPresignedUrl(1L, 2L, 1L, null, false, null, null, "file.zip",
+          true, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+      Mockito.verifyZeroInteractions(bigDataDatasetService);
+      throw e;
+    }
+  }
+
+  @Test
+  public void etlImportDatasetWithoutProviderTest() throws EEAException {
+    Mockito.when(jobControllerZuul.checkEligibilityOfJob(Mockito.any(), Mockito.anyBoolean(),
+        Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
+        .thenReturn(JobStatusEnum.IN_PROGRESS);
+    Mockito.when(datasetService.getDataFlowIdById(Mockito.any())).thenReturn(1L);
+    Mockito.when(datasetService.isDatasetReportable(Mockito.any())).thenReturn(Boolean.TRUE);
+
+    classUnderTest.etlImportDataset(1L, new ETLDatasetVO(), 1L, null, false);
+    classUnderTest.etlImportDataset(1L, new ETLDatasetVO(), 1L, 0L, false);
+
+    Mockito.verify(datasetService, Mockito.never()).getDataProviderIdById(Mockito.any());
+    Mockito.verify(fileTreatmentHelper, times(2)).etlImportDataset(Mockito.any(), Mockito.any(),
+        Mockito.any(), Mockito.any(), Mockito.any());
   }
 
   /**
@@ -1687,6 +1771,7 @@ public class DatasetControllerImplTest {
   @SneakyThrows
   @Test
   public void importFileDataTest() throws EEAException {
+    Mockito.when(datasetService.getDataProviderIdById(1L)).thenReturn(1L);
 
     DataFlowVO mockDataflow = new DataFlowVO();
     mockDataflow.setBigData(false);
@@ -1711,6 +1796,7 @@ public class DatasetControllerImplTest {
   @SneakyThrows
   @Test
   public void importFileDataLegacyTest() throws EEAException {
+    Mockito.when(datasetService.getDataProviderIdById(1L)).thenReturn(1L);
     DataFlowVO mockDataflow = new DataFlowVO();
     mockDataflow.setBigData(false);
     Mockito.when(dataFlowControllerZuul.getMetabaseById(anyLong())).thenReturn(mockDataflow);
@@ -1731,6 +1817,7 @@ public class DatasetControllerImplTest {
   @SneakyThrows
   @Test(expected = ResponseStatusException.class)
   public void importFileDataExceptionTest() throws EEAException {
+    Mockito.when(datasetService.getDataProviderIdById(1L)).thenReturn(1L);
     DataFlowVO mockDataflow = new DataFlowVO();
     mockDataflow.setBigData(false);
     Mockito.when(dataFlowControllerZuul.getMetabaseById(anyLong())).thenReturn(mockDataflow);
@@ -2209,6 +2296,30 @@ public class DatasetControllerImplTest {
   }
 
   @Test(expected = ResponseStatusException.class)
+  public void etlImportDatasetDLOtherProviderTest() throws Exception {
+    Long dataflowId = 1L;
+    Long datasetId = 1L;
+    Long providerId = 1L;
+    DataFlowVO dataFlowVO = new DataFlowVO();
+    dataFlowVO.setBigData(true);
+
+    Mockito.when(datasetService.getDataFlowIdById(datasetId)).thenReturn(dataflowId);
+    Mockito.when(dataFlowControllerZuul.getMetabaseById(dataflowId)).thenReturn(dataFlowVO);
+    Mockito.when(datasetService.isDatasetReportable(datasetId)).thenReturn(true);
+    Mockito.when(datasetService.getDataProviderIdById(datasetId)).thenReturn(2L);
+    try {
+      classUnderTest.etlImportDatasetDL(datasetId, dataflowId, providerId, false, "abc", ",", "path",
+          null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+      Mockito.verify(jobControllerZuul, Mockito.never()).addEtlImportJob(Mockito.any(), Mockito.any(),
+          Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+          Mockito.any());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
   public void etlImportDatasetDLTableIsIcebergTest() throws Exception {
     Long dataflowId = 1L;
     Long datasetId = 1L;
@@ -2226,6 +2337,7 @@ public class DatasetControllerImplTest {
     Mockito.when(datasetService.getDataFlowIdById(datasetId)).thenReturn(dataflowId);
     Mockito.when(dataFlowControllerZuul.getMetabaseById(dataflowId)).thenReturn(dataFlowVO);
     Mockito.when(datasetService.isDatasetReportable(datasetId)).thenReturn(true);
+    Mockito.when(datasetService.getDataProviderIdById(datasetId)).thenReturn(providerId);
     Mockito.when(datasetTableService.getDatasetEditingUsernameForTable(datasetId, null, tableSchemaId)).thenReturn(userEditingDataset);
     try {
       classUnderTest.etlImportDatasetDL(datasetId, dataflowId, providerId, replaceData, tableSchemaId, delimiter, filePathInS3, null);
@@ -2255,6 +2367,7 @@ public class DatasetControllerImplTest {
     Mockito.when(datasetService.getDataFlowIdById(datasetId)).thenReturn(dataflowId);
     Mockito.when(dataFlowControllerZuul.getMetabaseById(dataflowId)).thenReturn(dataFlowVO);
     Mockito.when(datasetService.isDatasetReportable(datasetId)).thenReturn(true);
+    Mockito.when(datasetService.getDataProviderIdById(datasetId)).thenReturn(providerId);
     Mockito.when(datasetTableService.getDatasetEditingUsername(datasetId, null)).thenReturn(userEditingDataset);
     try {
       classUnderTest.etlImportDatasetDL(datasetId, dataflowId, providerId, replaceData, tableSchemaId, delimiter, filePathInS3, null);
@@ -2285,6 +2398,7 @@ public class DatasetControllerImplTest {
     Mockito.when(datasetService.getDataFlowIdById(datasetId)).thenReturn(dataflowId);
     Mockito.when(dataFlowControllerZuul.getMetabaseById(dataflowId)).thenReturn(dataFlowVO);
     Mockito.when(datasetService.isDatasetReportable(datasetId)).thenReturn(true);
+    Mockito.when(datasetService.getDataProviderIdById(datasetId)).thenReturn(providerId);
     Mockito.when(jobControllerZuul.checkEligibilityOfJob(jobType, false, dataflowId, providerId, datasetIds, null)).thenReturn(jobStatus);
     try {
       classUnderTest.etlImportDatasetDL(datasetId, dataflowId, providerId, replaceData, tableSchemaId, delimiter, filePathInS3, null);
@@ -2319,6 +2433,7 @@ public class DatasetControllerImplTest {
     Mockito.when(datasetService.getDataFlowIdById(datasetId)).thenReturn(dataflowId);
     Mockito.when(dataFlowControllerZuul.getMetabaseById(dataflowId)).thenReturn(dataFlowVO);
     Mockito.when(datasetService.isDatasetReportable(datasetId)).thenReturn(true);
+    Mockito.when(datasetService.getDataProviderIdById(datasetId)).thenReturn(providerId);
     Mockito.when(jobControllerZuul.checkEligibilityOfJob(jobType, false, dataflowId, providerId, datasetIds, null)).thenReturn(jobStatus);
     Mockito.when(jobControllerZuul.addEtlImportJob(datasetId, dataflowId, providerId, jobStatus, replaceData, tableSchemaId, delimiter, filePathInS3, null)).thenReturn(jobId);
     Map<String, Object> result = classUnderTest.etlImportDatasetDL(datasetId, dataflowId, providerId, replaceData, tableSchemaId, delimiter, filePathInS3, null);
@@ -2667,5 +2782,145 @@ public class DatasetControllerImplTest {
     Mockito.verifyNoMoreInteractions(bigDataDatasetService);
     Mockito.verifyNoMoreInteractions(redisLockService);
 
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // CWE-89 (recordId / attachment file name): the big-data services reject a non-UUID record id with
+  // EEAIllegalArgumentException, which every affected endpoint maps to HTTP 400 "Invalid argument".
+  // ---------------------------------------------------------------------------------------------
+
+  /** A big-data table whose records can be edited manually, so the controller reaches the DL service. */
+  private TableSchemaVO manuallyEditableTable() {
+    TableSchemaVO table = new TableSchemaVO();
+    table.setIdTableSchema("ts");
+    table.setDataAreManuallyEditable(true);
+    table.setRecordSchema(new RecordSchemaVO());
+    return table;
+  }
+
+  /** A big-data dataset whose table is manually editable and has its iceberg table: the edit endpoints call the DL service. */
+  private void stubEditableBigDataTable() {
+    when(datasetService.getDataFlowIdById(anyLong())).thenReturn(1L);
+    when(dataFlowControllerZuul.isBigDataflow(anyLong())).thenReturn(true);
+    when(datasetSchemaService.getTableSchemaVO(any(), any())).thenReturn(manuallyEditableTable());
+    when(datasetTableService.icebergTableIsCreated(anyLong(), any(), any())).thenReturn(true);
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void deleteRecordInvalidRecordIdReturnsBadRequestTest() throws Exception {
+    stubEditableBigDataTable();
+    when(datasetMetabaseService.getDatasetType(anyLong())).thenReturn(DatasetTypeEnum.REPORTING);
+    doThrow(new EEAIllegalArgumentException("record_id")).when(bigDataDatasetService)
+        .deleteRecord(any(), any(), any(), any(), any(), any(), Mockito.anyBoolean());
+    try {
+      classUnderTest.deleteRecord(1L, recordId, false, null, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+      assertEquals(EEAErrorMessage.INVALID_ARGUMENT + ": record_id", e.getReason());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void updateRecordsInvalidRecordIdReturnsBadRequestTest() throws Exception {
+    stubEditableBigDataTable();
+    doThrow(new EEAIllegalArgumentException("record_id")).when(bigDataDatasetService)
+        .updateRecords(any(), any(), any(), any(), any(), any(), Mockito.anyBoolean());
+    try {
+      classUnderTest.updateRecords(1L, records, false, null, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+      assertEquals(EEAErrorMessage.INVALID_ARGUMENT + ": record_id", e.getReason());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void updateFieldInvalidRecordIdReturnsBadRequestTest() throws Exception {
+    stubEditableBigDataTable();
+    doThrow(new EEAIllegalArgumentException("record_id")).when(bigDataDatasetService)
+        .updateField(any(), any(), any(), any(), any(), any(), Mockito.anyBoolean());
+    try {
+      classUnderTest.updateField(1L, new FieldVO(), false, recordId, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+      assertEquals(EEAErrorMessage.INVALID_ARGUMENT + ": record_id", e.getReason());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void updateWebformFieldsInvalidRecordIdReturnsBadRequestTest() throws Exception {
+    stubEditableBigDataTable();
+    doThrow(new EEAIllegalArgumentException("record_id")).when(bigDataDatasetService)
+        .updateFields(any(), any(), any(), any(), any(), any(), Mockito.anyBoolean());
+    try {
+      classUnderTest.updateWebformFields(1L, new ArrayList<>(Arrays.asList(new FieldVO())), false, recordId, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+      assertEquals(EEAErrorMessage.INVALID_ARGUMENT + ": record_id", e.getReason());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void updateWebformFieldsEEAExceptionReturnsNotFoundTest() throws Exception {
+    stubEditableBigDataTable();
+    doThrow(new EEAException()).when(bigDataDatasetService)
+        .updateFields(any(), any(), any(), any(), any(), any(), Mockito.anyBoolean());
+    try {
+      classUnderTest.updateWebformFields(1L, new ArrayList<>(Arrays.asList(new FieldVO())), false, recordId, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+      assertEquals(EEAErrorMessage.UPDATING_FIELD, e.getReason());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void getAttachmentInvalidRecordIdReturnsBadRequestTest() throws Exception {
+    when(dataFlowControllerZuul.isBigDataflow(anyLong())).thenReturn(true);
+    Mockito.doAnswer(invocation -> { throw new EEAIllegalArgumentException("record_id"); }).when(bigDataDatasetService)
+        .getAttachmentDL(any(), any(), any(), any(), any(), any(), any(), any(), any());
+    try {
+      classUnderTest.getAttachment(1L, "600B66C6483EA7C8B55891DA171A3E7F", 1L, 1L, "t", "attach", "f.txt", recordId, null, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+      assertEquals(EEAErrorMessage.INVALID_ARGUMENT + ": record_id", e.getReason());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void deleteAttachmentInvalidRecordIdReturnsBadRequestTest() throws Exception {
+    when(dataFlowControllerZuul.isBigDataflow(anyLong())).thenReturn(true);
+    Mockito.doAnswer(invocation -> { throw new EEAIllegalArgumentException("record_id"); }).when(bigDataDatasetService)
+        .deleteAttachmentDL(any(), any(), any(), any(), any(), any(), any(), any());
+    try {
+      classUnderTest.deleteAttachment(1L, 1L, 1L, "600B66C6483EA7C8B55891DA171A3E7F", "t", "attach", "f.txt", recordId, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+      assertEquals(EEAErrorMessage.INVALID_ARGUMENT + ": record_id", e.getReason());
+      throw e;
+    }
+  }
+
+  @Test(expected = ResponseStatusException.class)
+  public void updateAttachmentInvalidRecordIdReturnsBadRequestTest() throws Exception {
+    MockMultipartFile file = new MockMultipartFile("file", "f.txt", "text/plain", "x".getBytes());
+    FieldSchemaVO fieldSchemaVO = new FieldSchemaVO();
+    fieldSchemaVO.setId("fs");
+    when(dataFlowControllerZuul.isBigDataflow(anyLong())).thenReturn(true);
+    when(datasetSchemaService.getDatasetSchemaId(anyLong())).thenReturn("schema");
+    when(datasetSchemaService.getFieldSchema(any(), any())).thenReturn(fieldSchemaVO);
+    Mockito.doAnswer(invocation -> { throw new EEAIllegalArgumentException("record_id"); }).when(bigDataDatasetService)
+        .updateAttachmentDL(any(), any(), any(), any(), any(), any(), any(), any(), any());
+    try {
+      classUnderTest.updateAttachment(1L, 1L, 1L, "600B66C6483EA7C8B55891DA171A3E7F", file, "t", "attach", recordId, null, null);
+    } catch (ResponseStatusException e) {
+      assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+      assertEquals(EEAErrorMessage.INVALID_ARGUMENT + ": record_id", e.getReason());
+      throw e;
+    }
   }
 }
