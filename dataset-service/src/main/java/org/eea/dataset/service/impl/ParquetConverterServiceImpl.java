@@ -1003,6 +1003,10 @@ public class ParquetConverterServiceImpl implements ParquetConverterService {
     return valueToBeAdded;
   }
 
+  static String escapeSqlValue(String value) {
+    return value == null ? "" : value.replace("'", "''");
+  }
+
 
   private S3PathResolver constructS3PathResolver(ImportFileInDremioInfo importFileInDremioInfo, String fileName, String tableSchemaName, String path) {
     long providerId = importFileInDremioInfo.getProviderId() != null ? importFileInDremioInfo.getProviderId() : 0L;
