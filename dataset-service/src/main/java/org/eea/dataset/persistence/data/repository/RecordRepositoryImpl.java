@@ -1057,6 +1057,24 @@ public class RecordRepositoryImpl implements RecordExtendedQueriesRepository {
   }
 
   /**
+   * Helper method for resolving columnName
+   * @param tableSchema the schema of the table
+   * @param columnName the column name
+   * @return the resolved column name
+   */
+  private static Optional<String> resolveColumnName(TableSchema tableSchema, String columnName) {
+    if (StringUtils.isBlank(columnName) || tableSchema == null
+            || tableSchema.getRecordSchema() == null
+            || tableSchema.getRecordSchema().getFieldSchema() == null) {
+      return Optional.empty();
+    }
+    String requested = columnName.trim();
+    return tableSchema.getRecordSchema().getFieldSchema().stream()
+            .map(FieldSchema::getHeaderName).filter(Objects::nonNull)
+            .filter(header -> header.trim().equalsIgnoreCase(requested)).findFirst();
+  }
+
+  /**
    * Compose filter by error.
    *
    * @param levelErrorList the level error list
