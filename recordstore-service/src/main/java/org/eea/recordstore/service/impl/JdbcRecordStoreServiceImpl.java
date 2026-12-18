@@ -1380,15 +1380,16 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
       }
       ConnectionDataVO connection =
               getConnectionDataForDataset(LiteralConstants.DATASET_PREFIX + datasetId);
-      Connection con =
+      try (Connection con =
               DriverManager.getConnection(connection.getConnectionString(), connection.getUser(),
-                      connection.getPassword());
-      con.setAutoCommit(true);
+                      connection.getPassword())) {
+        con.setAutoCommit(true);
 
-      CopyManager cm = new CopyManager((BaseConnection) con);
+        CopyManager cm = new CopyManager((BaseConnection) con);
 
-      copyProcessSpecificFileSnapshot(datasetId, idSnapshot, cm, startingNumber, endingNumber,
-              processId);
+        copyProcessSpecificFileSnapshot(datasetId, idSnapshot, cm, startingNumber, endingNumber,
+                processId);
+      }
 
       Long jobId = jobProcessControllerZuul.findJobIdByProcessId(processId);
       updateJobStatusToFinished(jobId);
@@ -1418,6 +1419,17 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
     LOG.info("Method copyProcessSpecificSnapshot starts with datasetId: {}", datasetId);
 
     if (forSplitting) {
+      String nameFileFieldValue = pathSnapshot
+              + String.format(FILE_PATTERN_NAME, idSnapshot, LiteralConstants.SNAPSHOT_FILE_FIELD_SUFFIX);
+
+      SplitSnapfile snapFileForSplitting = isSnapFileForSplitting(nameFileFieldValue);
+      splitSnapFile(nameFileFieldValue, idSnapshot, snapFileForSplitting);
+    }
+
+    // Before any copy, so that a refused range leaves no data behind
+    checkSplitFileRange(idSnapshot, startingNumber, endingNumber);
+
+    if (forSplitting) {
       // Record value
       String nameFileRecordValue = pathSnapshot + String.format(FILE_PATTERN_NAME, idSnapshot,
               LiteralConstants.SNAPSHOT_FILE_RECORD_SUFFIX);
@@ -1426,12 +1438,6 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
               + ".record_value(id, id_record_schema, id_table, dataset_partition_id, data_provider_code) FROM STDIN";
       copyFromFile(copyQueryRecord, nameFileRecordValue, cm);
       LOG.info("Executed copyFromFile for record_value with file {} and datasetId {}", nameFileRecordValue, datasetId);
-
-      String nameFileFieldValue = pathSnapshot
-              + String.format(FILE_PATTERN_NAME, idSnapshot, LiteralConstants.SNAPSHOT_FILE_FIELD_SUFFIX);
-
-      SplitSnapfile snapFileForSplitting = isSnapFileForSplitting(nameFileFieldValue);
-      splitSnapFile(nameFileFieldValue, idSnapshot, snapFileForSplitting);
     }
 
     String copyQueryField = COPY_DATASET + datasetId
@@ -1479,14 +1485,15 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
     try {
       ConnectionDataVO connection =
               getConnectionDataForDataset(LiteralConstants.DATASET_PREFIX + datasetId);
-      Connection con =
+      try (Connection con =
               DriverManager.getConnection(connection.getConnectionString(), connection.getUser(),
-                      connection.getPassword());
-      con.setAutoCommit(true);
+                      connection.getPassword())) {
+        con.setAutoCommit(true);
 
-      CopyManager cm = new CopyManager((BaseConnection) con);
+        CopyManager cm = new CopyManager((BaseConnection) con);
 
-      copyProcessSpecificFileSnapshot(datasetId, idSnapshot, cm, startingNumber, endingNumber, forSplitting);
+        copyProcessSpecificFileSnapshot(datasetId, idSnapshot, cm, startingNumber, endingNumber, forSplitting);
+      }
 
       LOG.info("Method restoreSpecificFileSnapshot ends with datasetId: {}", datasetId);
     } catch (Exception e) {
@@ -2925,6 +2932,7 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
     String copyQueryField = COPY_DATASET + datasetId
             + ".field_value(id, type, value, id_field_schema, id_record) FROM STDIN";
 
+    checkSplitFileRange(idSnapshot, startingNumber, endingNumber);
     for (int i = startingNumber; i <= endingNumber; i++) {
       String splitFileName = String.format(SPLIT_FILE_PATTERN_NAME, idSnapshot, i, LiteralConstants.SNAPSHOT_FILE_FIELD_SUFFIX);
       String splitFile = pathSnapshot + splitFileName;
@@ -3172,6 +3180,24 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
   }
 
   /**
+   * Checks that the range stays within the split files of the snapshot (CWE-400). A start after the
+   * end is valid: there is nothing left to copy.
+   *
+   * @param idSnapshot the id snapshot
+   * @param startingNumber the number of the first split file
+   * @param endingNumber the number of the last split file
+   */
+  private void checkSplitFileRange(Long idSnapshot, long startingNumber, long endingNumber) {
+    String lastSplitFile = pathSnapshot + String.format(SPLIT_FILE_PATTERN_NAME, idSnapshot,
+            endingNumber, LiteralConstants.SNAPSHOT_FILE_FIELD_SUFFIX);
+    if (startingNumber <= endingNumber
+            && (startingNumber < 1 || !new File(lastSplitFile).exists())) {
+      throw new IllegalArgumentException("Invalid split file range " + startingNumber + "-"
+              + endingNumber + " for snapshot " + idSnapshot);
+    }
+  }
+
+  /**
    * Copy from file recovery.
    *
    * @param query the query
@@ -3187,8 +3213,9 @@ public class JdbcRecordStoreServiceImpl implements RecordStoreService {
       int len = 0;
 
       // Copy the data from the file by chunks
-      CopyIn cp = copyManager.copyIn(query);
+      // Open the file first: a copy started without its file stays open and blocks the next one
       FileReader from = new FileReader(path.toString());
+      CopyIn cp = copyManager.copyIn(query);
       while ((len = from.read(cbuf)) > 0) {
         byte[] buf = new String(cbuf, 0, len).getBytes();
         cp.writeToCopy(buf, 0, buf.length);

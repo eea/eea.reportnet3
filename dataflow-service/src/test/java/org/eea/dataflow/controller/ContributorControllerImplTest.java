@@ -77,11 +77,11 @@ public class ContributorControllerImplTest {
   public void initMocks() {
     contributorVOWrite = new ContributorVO();
     contributorVOWrite.setAccount("write@reportnet.net");
-    contributorVOWrite.setRole("EDITOR");
+    contributorVOWrite.setRole("EDITOR_WRITE");
 
     contributorVORead = new ContributorVO();
     contributorVORead.setAccount("read@reportnet.net");
-    contributorVORead.setRole("EDITOR");
+    contributorVORead.setRole("EDITOR_READ");
 
     userRepresentationVO = new UserRepresentationVO();
     userRepresentationVO.setEmail("write@reportnet.net");
@@ -156,7 +156,7 @@ public class ContributorControllerImplTest {
         .thenReturn(userRepresentationVO);
     Mockito.doThrow(new EEAException("404 NOT_FOUND")).when(contributorService)
         .updateContributor(1L, contributorVORead, 1L);
-    contributorVORead.setRole("REPORTER");
+    contributorVORead.setRole("REPORTER_READ");
     ResponseEntity<?> value = contributorControllerImpl.updateReporter(1L, 1L, contributorVORead);
     assertEquals("The email read@reportnet.net doesn't exist in repornet", value.getBody());
     assertEquals(HttpStatus.NOT_FOUND, value.getStatusCode());
@@ -167,7 +167,7 @@ public class ContributorControllerImplTest {
 
     ContributorVO contributorVO = new ContributorVO();
     contributorVO.setAccount("account@reportnet.net");
-    contributorVO.setRole("role");
+    contributorVO.setRole("REPORTER_WRITE");
     Mockito.when(userManagementControllerZull.getUserByEmail(Mockito.any())).thenReturn(null);
     Mockito
         .when(contributorService.findTempUserByAccountAndDataflow("account@reportnet.net", 1L, 1L))
@@ -180,7 +180,7 @@ public class ContributorControllerImplTest {
   public void updateReporterFindTempUsersNullTest() throws EEAException {
     ContributorVO contributorVO = new ContributorVO();
     contributorVO.setAccount("account@reportnet.net");
-    contributorVO.setRole("role");
+    contributorVO.setRole("REPORTER_WRITE");
     Mockito.when(userManagementControllerZull.getUserByEmail(Mockito.any())).thenReturn(null);
     Mockito
         .when(contributorService.findTempUserByAccountAndDataflow("account@reportnet.net", 1L, 1L))
@@ -193,7 +193,7 @@ public class ContributorControllerImplTest {
   public void updateReporterResponseStatusExceptionTest() throws EEAException {
     ContributorVO contributorVO = new ContributorVO();
     contributorVO.setAccount("account@reportnet.net");
-    contributorVO.setRole("role");
+    contributorVO.setRole("REPORTER_WRITE");
     Mockito.when(userManagementControllerZull.getUserByEmail(Mockito.any())).thenReturn(null);
     Mockito
         .when(contributorService.findTempUserByAccountAndDataflow("account@reportnet.net", 1L, 1L))
@@ -222,7 +222,7 @@ public class ContributorControllerImplTest {
 
     ContributorVO contributorVO = new ContributorVO();
     contributorVO.setAccount("account@reportnet.net");
-    contributorVO.setRole("role");
+    contributorVO.setRole("DATA_OBSERVER");
     Mockito.when(userManagementControllerZull.getUserByEmail(Mockito.any())).thenReturn(null);
     Mockito.when(dataflowService.isDataflowType(Mockito.any(), Mockito.any(), Mockito.any()))
         .thenReturn(true);
@@ -249,7 +249,7 @@ public class ContributorControllerImplTest {
 
     ContributorVO contributorVO = new ContributorVO();
     contributorVO.setAccount("account@reportnet.net");
-    contributorVO.setRole("role");
+    contributorVO.setRole("DATA_OBSERVER");
     Mockito.when(dataflowService.isDataflowType(Mockito.any(), Mockito.any(), Mockito.any()))
         .thenReturn(true);
 
@@ -275,7 +275,7 @@ public class ContributorControllerImplTest {
 
     ContributorVO contributorVO = new ContributorVO();
     contributorVO.setAccount("account@reportnet.net");
-    contributorVO.setRole("role");
+    contributorVO.setRole("DATA_OBSERVER");
     Mockito.when(dataflowService.isDataflowType(Mockito.any(), Mockito.any(), Mockito.any()))
         .thenReturn(true);
 
@@ -311,7 +311,7 @@ public class ContributorControllerImplTest {
         .thenReturn(userRepresentationVO);
     contributorControllerImpl.deleteRequester(1L, contributorVOWrite);
     Mockito.verify(contributorService, times(1)).deleteContributor(1L, "write@reportnet.net",
-        "EDITOR", null);
+        "EDITOR_WRITE", null);
   }
 
   /**
@@ -434,7 +434,7 @@ public class ContributorControllerImplTest {
         .thenReturn(userRepresentationVO);
     contributorControllerImpl.deleteReporter(1L, 1L, contributorVORead);
     Mockito.verify(contributorService, times(1)).deleteContributor(1L, "read@reportnet.net",
-        "EDITOR", 1L);
+        "EDITOR_READ", 1L);
   }
 
   /**
@@ -510,9 +510,47 @@ public class ContributorControllerImplTest {
     userRepresentationVO.setEmail("read@reportnet.net");
     Mockito.when(userManagementControllerZull.getUserByEmail(Mockito.any()))
         .thenReturn(userRepresentationVO);
-    contributorVORead.setRole("REPORTER");
+    contributorVORead.setRole("REPORTER_READ");
     contributorControllerImpl.updateReporter(1L, 1L, contributorVORead);
     Mockito.verify(contributorService, times(1)).updateContributor(1L, contributorVORead, 1L);
+  }
+
+  /**
+   * Update reporter with a requester role is rejected.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void updateReporterWithRequesterRoleIsRejectedTest() throws EEAException {
+    contributorVORead.setRole("DATA_CUSTODIAN");
+    try {
+      contributorControllerImpl.updateReporter(1L, 1L, contributorVORead);
+    } catch (ResponseStatusException ex) {
+      assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+      Mockito.verify(contributorService, Mockito.never()).updateContributor(Mockito.any(),
+          Mockito.any(), Mockito.any());
+      Mockito.verify(contributorService, Mockito.never()).createTempUser(Mockito.any(),
+          Mockito.any(), Mockito.any());
+      throw ex;
+    }
+  }
+
+  /**
+   * Update requester with a reporter role is rejected.
+   *
+   * @throws EEAException the EEA exception
+   */
+  @Test(expected = ResponseStatusException.class)
+  public void updateRequesterWithReporterRoleIsRejectedTest() throws EEAException {
+    contributorVOWrite.setRole("REPORTER_WRITE");
+    try {
+      contributorControllerImpl.updateRequester(1L, contributorVOWrite);
+    } catch (ResponseStatusException ex) {
+      assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+      Mockito.verify(contributorService, Mockito.never()).updateContributor(Mockito.any(),
+          Mockito.any(), Mockito.any());
+      throw ex;
+    }
   }
 
 
@@ -528,7 +566,7 @@ public class ContributorControllerImplTest {
         .thenReturn(userRepresentationVO);
     Mockito.doThrow(EEAException.class).when(contributorService).updateContributor(1L,
         contributorVORead, 1L);
-    contributorVORead.setRole("REPORTER");
+    contributorVORead.setRole("REPORTER_READ");
     ResponseEntity<?> value = contributorControllerImpl.updateReporter(1L, 1L, contributorVORead);
     assertEquals(null, value.getBody());
     assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, value.getStatusCode());
