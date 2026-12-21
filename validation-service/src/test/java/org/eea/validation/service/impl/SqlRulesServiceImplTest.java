@@ -988,6 +988,39 @@ public class SqlRulesServiceImplTest {
   }
 
   @Test
+  public void runSQLRuleFunctionsReadingTablesFromTextAreForbiddenTest() throws EEAException {
+    Mockito.when(s3PrivateConfiguration.getS3DefaultBucketName()).thenReturn("rn3-dataset");
+    Mockito.when(s3PrivateConfiguration.getS3IcebergBucketName()).thenReturn("rn3-dataset-iceberg");
+    Mockito.when(s3PublicConfiguration.getS3DefaultBucketName()).thenReturn("rn3-dataset-public");
+    DataSetMetabaseVO datasetMetabaseVO = new DataSetMetabaseVO();
+    datasetMetabaseVO.setDataflowId(1L);
+    datasetMetabaseVO.setDatasetTypeEnum(DatasetTypeEnum.DESIGN);
+    Mockito.when(datasetMetabaseController.findDatasetMetabaseById(Mockito.anyLong()))
+        .thenReturn(datasetMetabaseVO);
+
+    List<String> forbiddenRules = Arrays.asList(
+        "SELECT query_to_xml('SELECT * FROM ' || 'data' || 'set_2.t1', true, false, '') AS x",
+        "SELECT QUERY_TO_XML_AND_XMLSCHEMA('SELECT 1', true, false, '')",
+        "SELECT table_to_xml('16384'::regclass, true, false, '')",
+        "SELECT schema_to_xml('data' || 'set_2', true, false, '')",
+        "SELECT database_to_xml(true, false, '')",
+        "SELECT * FROM dblink('dbname=datasets', 'SELECT 1') AS t(x int)",
+        "SELECT * FROM crosstab('SELECT 1')",
+        "SELECT * FROM ts_stat('SELECT to_tsvector(value) FROM data' || 'set_2.field_value')",
+        "SELECT ts_rewrite('a'::tsquery, 'SELECT t, s FROM data' || 'set_2.aliases')",
+        "SELECT ST_FindExtent('data' || 'set_2', 't1', 'geometry')");
+    for (String rule : forbiddenRules) {
+      try {
+        sqlRulesServiceImpl.runSqlRule(1L, rule, true, null);
+        fail("Rule should be forbidden: " + rule);
+      } catch (EEAForbiddenSQLCommandException e) {
+        // expected
+      }
+    }
+    Mockito.verifyNoInteractions(datasetRepository);
+  }
+
+  @Test
   public void runSQLRuleDatasetReferenceIsAllowedWithBucketNamesSetTest() throws EEAException {
     Mockito.when(s3PrivateConfiguration.getS3DefaultBucketName()).thenReturn("rn3-dataset");
     Mockito.when(s3PrivateConfiguration.getS3IcebergBucketName()).thenReturn("rn3-dataset-iceberg");

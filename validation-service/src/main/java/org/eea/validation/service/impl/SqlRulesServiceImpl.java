@@ -96,7 +96,15 @@ public class SqlRulesServiceImpl implements SqlRulesService {
   private static final Logger LOG = LoggerFactory.getLogger(SqlRulesServiceImpl.class);
 
   /** The Constant KEYWORDS: {@value}. */
-  private static final String KEYWORDS = "DELETE,INSERT,DROP,UPDATE,TRUNCATE";
+  private static final String KEYWORDS = "DELETE,INSERT,DROP,UPDATE,TRUNCATE,"
+      // functions that run SQL given as text or read a whole table, schema or database: the
+      // dataset_<id> access check can't see the tables they read.
+      + "QUERY_TO_XML,QUERY_TO_XMLSCHEMA,QUERY_TO_XML_AND_XMLSCHEMA,"
+      + "TABLE_TO_XML,TABLE_TO_XMLSCHEMA,TABLE_TO_XML_AND_XMLSCHEMA,"
+      + "SCHEMA_TO_XML,SCHEMA_TO_XMLSCHEMA,SCHEMA_TO_XML_AND_XMLSCHEMA,"
+      + "DATABASE_TO_XML,DATABASE_TO_XMLSCHEMA,DATABASE_TO_XML_AND_XMLSCHEMA,"
+      + "DBLINK,DBLINK_EXEC,DBLINK_OPEN,DBLINK_SEND_QUERY,CROSSTAB,CONNECTBY,"
+      + "TS_STAT,TS_REWRITE,ST_FINDEXTENT";
 
   /** The allowed start of a query: SELECT or WITH, after spaces, parentheses and comments. */
   private static final Pattern ALLOWED_QUERY_START = Pattern.compile(
